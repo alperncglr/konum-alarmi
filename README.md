@@ -1,0 +1,104 @@
+# Konum Alarmı
+
+Haritada bir hedef seç, bir yarıçap belirle (ör. 50 m). Telefon o çembere girdiğinde yüksek sesli
+alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
+
+## Özellikler
+
+- Haritaya dokunarak veya adres arayarak hedef seçme, işareti sürükleyerek ince ayar
+- 30 m ile 3 km arası yarıçap (kaydırıcı + 50 / 100 / 200 / 500 / 1000 m kısayolları)
+- Arka planda konum takibi (telefon kilitliyken de çalışır)
+- Çembere girince: tam ekran kırmızı alarm, döngüde çalan ses, titreşim, ekranı uyanık tutma
+- Uygulama askıdaysa: alarm kanalı üzerinden 30 sn arayla tekrar eden sesli bildirimler
+- Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sil (basılı tut), canlı uzaklık
+- "Sesi dene" butonu ile alarmı anında test etme
+
+Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
+
+## Neden işletim sisteminin geofence API'si değil?
+
+Android ve iOS'un hazır geofence'i 100-200 m altındaki çemberlerde güvenilir değil ve tetiklenmesi
+dakikalarca gecikebiliyor. Uygulama bunun yerine arka planda sürekli konum alıyor (yaklaşık 15 m'de
+bir) ve mesafeyi kendisi hesaplıyor (`src/tracking.ts`). Bu yüzden pil tüketimi biraz daha yüksek;
+aktif alarm kalmayınca takip otomatik kapanır.
+
+## Kurulum
+
+```bash
+npm install
+```
+
+### 1) Hızlı deneme: Expo Go
+
+```bash
+npx expo start
+```
+
+Telefona Expo Go'yu kur, QR kodu okut. Harita, nokta/yarıçap seçimi, liste ve "Sesi dene" çalışır.
+**Ama arka plan konum takibi Expo Go'da çalışmaz** (Android'de hiç, iOS'ta kısıtlı). Gerçek kullanım
+için development build gerekir.
+
+### 2) Gerçek kullanım: development build
+
+Android (önerilen, en kolayı):
+
+1. [Google Cloud Console](https://console.cloud.google.com/)'da "Maps SDK for Android"i aç, bir API
+   anahtarı oluştur ve `app.json` içindeki `GOOGLE_MAPS_ANDROID_API_KEY_BURAYA` yerine yaz.
+2. Bulutta derle (bilgisayarda Android Studio gerekmez):
+   ```bash
+   npx eas-cli@latest login
+   npx eas-cli@latest build --profile development --platform android
+   ```
+   Çıkan APK'yı telefona kur. Ya da USB ile bağlı telefon ve Android Studio varsa:
+   `npx expo run:android`
+3. `npx expo start --dev-client` ile geliştirme sunucusunu aç, telefondaki uygulama bağlanır.
+
+iOS: Mac + Xcode ile `npx expo run:ios --device` ya da ücretli Apple Developer hesabıyla
+`npx eas-cli@latest build --profile development --platform ios`. iOS'ta harita Apple Maps kullanır,
+API anahtarı gerekmez.
+
+Uyanmak için şart olmayan, sadece kurulum sonrası tek seferlik ayarlar aşağıda.
+
+## İzinler (önemli)
+
+İlk alarmı kurarken uygulama sırayla konum ve bildirim izni ister.
+
+**Android**
+- Konum: "Uygulamayı kullanırken" yetmez, **"Her zaman izin ver"** seç (Android bunu ayrı bir
+  ayarlar ekranında soruyor).
+- Bildirim izni ver. Bildirim ayarlarında "Konum alarmı" kanalının sesi açık olsun.
+- Ayarlar > Uygulamalar > Konum Alarmı > Pil: **"Kısıtlanmamış"** yap. Xiaomi, Huawei, Samsung gibi
+  cihazlarda pil tasarrufu arka plan servisini öldürebiliyor. Bu en sık sorun kaynağıdır.
+- Takip açıkken bildirim çubuğunda "Konum alarmı açık" bildirimi durur; bu servisin canlı olduğunu
+  gösterir, kapatma.
+
+**iOS**
+- Konum: **"Her Zaman"** ve "Tam Konum" açık olsun.
+- Bildirimlere izin ver. Odak / Rahatsız Etme modundaysan uygulamaya izin ver (bildirimler
+  "Zamana Duyarlı" olarak gönderiliyor).
+- iOS'ta uygulama arka plandayken ses bildirim üzerinden çalar (her biri en fazla 30 sn, 30 sn arayla
+  10 kez tekrarlanır). Bildirime dokununca tam ekran alarm açılır ve ses sürekli çalar.
+- Telefon sessizdeyse iOS bildirim sesini kısabilir; titreşim yine gelir. Sessizi aşan "Critical
+  Alert" için Apple'dan özel izin gerekiyor, bu sürümde yok.
+
+## Dosya yapısı
+
+```
+index.ts                     arka plan görevini en başta tanımlar
+App.tsx                      ekranlar arası geçiş, çalan alarmı yakalama
+src/tracking.ts              arka plan konum görevi, mesafe kontrolü, izinler
+src/alarm.ts                 bildirim kanalı, tekrar eden bildirimler, döngülü ses
+src/storage.ts               AsyncStorage ile alarmların kaydı
+src/geo.ts                   haversine mesafe
+src/screens/MapScreen.tsx    harita, nokta ve yarıçap seçimi, adres arama
+src/screens/AlarmListScreen.tsx  kaydedilmiş alarmlar
+src/screens/RingingScreen.tsx    tam ekran "Uyan!" ekranı
+assets/alarm.wav             alarm sesi (28 sn bip)
+```
+
+## Bilinen kısıtlar / sonraki adımlar
+
+- Android'de kilit ekranının üstünde tam ekran açılan alarm (full-screen intent) yok; şimdilik
+  bildirim + ses + titreşim. Gerekirse native modül ile eklenebilir.
+- Hedefe uzakken de yüksek doğrulukla takip ediyor; uzaktayken seyrek, yaklaşınca sık konum alan
+  pil dostu mod eklenebilir.
