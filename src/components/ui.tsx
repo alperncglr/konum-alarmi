@@ -143,6 +143,7 @@ const ICONS = {
   bell: 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   search: 'M16.5 16.5 21 21M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z',
 } as const;
 
@@ -169,13 +170,28 @@ export function Icon({
   );
 }
 
+/** Biletteki yıldız damgası; içi boş hâli düğmede kullanılır. */
+export function Star({ size, filled }: { size: number; filled: boolean }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
+      <Path
+        d="M12 2.6l2.9 6 6.5.9-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.1 1.1-6.5L2.6 9.5l6.5-.9z"
+        fill={filled ? colors.pin : 'none'}
+        stroke={colors.ink}
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export const PIN_WIDTH = 44;
 export const PIN_HEIGHT = 56;
 
-export function Pin() {
+export function Pin({ scale = 1 }: { scale?: number }) {
   return (
     <View pointerEvents="none">
-      <Svg width={PIN_WIDTH} height={PIN_HEIGHT} viewBox="0 0 44 56">
+      <Svg width={PIN_WIDTH * scale} height={PIN_HEIGHT * scale} viewBox="0 0 44 56">
         <Path
           d="M22 54S3 36 3 21a19 19 0 0 1 38 0c0 15-19 33-19 33z"
           fill={colors.pin}

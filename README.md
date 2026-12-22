@@ -10,18 +10,18 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 - Arka planda konum takibi (telefon kilitliyken de çalışır)
 - Çembere girince: tam ekran bilet, döngüde çalan ses, titreşim, ekranı uyanık tutma
 - Uygulama askıdaysa: alarm kanalı üzerinden 30 sn arayla tekrar eden sesli bildirimler
-- Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sil (basılı tut), canlı uzaklık
+- Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sağa kaydırıp yıldızla ya da sil (geri alınabilir), canlı uzaklık
 - "Alarmı dene" tuşu ile alarmı anında test etme
 
 Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
 ## Görünüm: bilet koçanı
 
-Uygulama açılırken ilk üç bilet desteden listeye dizilir, alttaki boş bilet "Yeni bilet kes" düğmesine
-dönüşür. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
+Uygulama açılırken küçük bir bilet rotayı izler, sonuna pin düşer, oradan büyüyen daire ekranı kaplar
+ve listenin ögeleri tek tek zıplayarak gelir. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
 
 Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
-koçanı yırtarak durdurulur. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
+koçanı yırtarak durdurulur. Bilet sağa kaydırılınca Sil ve Yıldızla açılır, daha çok çekilince yırtılır. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
 azalt" açıksa kapanır.
 
 ## Demo modu
@@ -125,7 +125,9 @@ src/motion.ts                animasyon eğrileri ve zamanlayıcılar
 src/opening.ts               açılış hareketinin zamanları ve yolları
 src/components/ui.tsx        tuş, anahtar, simge, kesik çizgi
 src/components/Ticket.tsx    listedeki alarm bileti
-src/components/Opening.tsx   açılıştaki uygulama adı ve düğmeye dönüşen bilet
+src/components/Opening.tsx   açılıştaki rota, pin ve uygulama adı
+src/components/SwipeToTear.tsx  kaydırınca açılan düğmeler ve yırtılan bilet
+src/components/LiveCircle.tsx   yarıçap değişirken haritadaki çember
 src/screens/MapScreen.tsx    harita, nokta ve yarıçap seçimi, adres arama
 src/screens/AlarmListScreen.tsx  kaydedilmiş alarmlar
 src/screens/RingingScreen.tsx    koçanı yırtılan tam ekran alarm bileti

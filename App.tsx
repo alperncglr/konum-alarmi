@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { BricolageGrotesque_500Medium } from '@expo-google-fonts/bricolage-grotesque/500Medium';
@@ -90,7 +91,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <View style={styles.root}>
+      <GestureHandlerRootView style={styles.root}>
         <StatusBar style="light" />
         {settings?.demoMode && hasActive && !ringing && <DemoWatcher onCheck={checkRinging} />}
         <AlarmListScreen
@@ -128,7 +129,7 @@ export default function App() {
             }}
           />
         )}
-      </View>
+      </GestureHandlerRootView>
     </SafeAreaProvider>
   );
 }

@@ -1,104 +1,140 @@
+import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
-import { easeIn, springy } from '../motion';
 import { colors, fonts } from '../theme';
-import type { OpeningMotion } from '../opening';
-import { TICKET_HEIGHT, ticketStyles } from './Ticket';
-import { Icon, Perforation, Title } from './ui';
+import { openingScene } from '../opening';
+import { Pin, PIN_HEIGHT, PIN_WIDTH, Title } from './ui';
 
-const letterIn = {
-  from: { opacity: 0, transform: [{ translateY: 50 }, { scale: 0.4 }, { rotate: '14deg' }] },
-  to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }, { rotate: '0deg' }] },
-};
-const nameOut = {
-  from: { opacity: 1, transform: [{ translateY: 0 }] },
-  to: { opacity: 0, transform: [{ translateY: -60 }] },
-};
+const RING = 240;
+const dotIn = { from: { opacity: 0 }, to: { opacity: 1 } };
 
-/** Destenin üstünde harf harf beliren uygulama adı. */
-export function OpeningName({ width, height }: { width: number; height: number }) {
+/** Rota, pin ve uygulama adı. Altındaki listeyi, daire ekranı kaplayana kadar örter. */
+export function OpeningScene({ width, height }: { width: number; height: number }) {
+  const s = useMemo(() => openingScene(width, height), [width, height]);
+  const k = s.sx;
+  const pin = (96 / PIN_WIDTH) * k;
+  const ring = RING * k;
+  const letters = { fontSize: 76 * k, lineHeight: 92 * k, letterSpacing: -4 * k };
+
   return (
-    <Animated.View
-      style={[
-        styles.name,
-        {
-          top: height * 0.2,
-          animationName: nameOut,
-          animationDuration: '0.25s',
-          animationDelay: '1.2s',
-          animationTimingFunction: easeIn,
-          animationFillMode: 'both',
-        },
-      ]}
-    >
-      {[...'Konum Alarmı'].map((letter, i) => (
+    <Animated.View style={[StyleSheet.absoluteFill, styles.scene, s.scene]}>
+      {s.rings.map((motion, i) => (
         <Animated.View
           key={i}
-          style={{
-            animationName: letterIn,
-            animationDuration: '0.38s',
-            animationDelay: `${0.4 + i * 0.04}s`,
-            animationTimingFunction: springy,
-            animationFillMode: 'both',
-          }}
-        >
-          <Title style={[styles.letter, { fontSize: Math.min(54, width * 0.138) }]} allowFontScaling={false}>
-            {letter === ' ' ? '\u00a0' : letter}
-          </Title>
-        </Animated.View>
+          style={[
+            styles.ring,
+            {
+              left: s.target.x - ring / 2,
+              top: s.target.y - ring / 2,
+              width: ring,
+              height: ring,
+              borderRadius: ring / 2,
+            },
+            motion,
+          ]}
+        />
       ))}
-    </Animated.View>
-  );
-}
 
-/** Hiç bilet yokken destede arkada duran boş biletler. */
-export function BlankTickets({ motion }: { motion: OpeningMotion }) {
-  return motion.folded.map((style, i) => (
-    <Animated.View key={i} style={[ticketStyles.ticket, styles.blank, style]}>
-      <View style={styles.perforation}>
-        <Perforation vertical length={TICKET_HEIGHT} />
-      </View>
-      <View style={[ticketStyles.hole, { top: -11 }]} />
-      <View style={[ticketStyles.hole, { bottom: -11 }]} />
-    </Animated.View>
-  ));
-}
+      <View
+        style={[
+          styles.start,
+          { left: s.start.x - 11 * k, top: s.start.y - 11 * k, width: 22 * k, height: 22 * k },
+        ]}
+      />
+      {s.dots.map((dot, i) => (
+        <Animated.View
+          key={i}
+          style={[
+            styles.dot,
+            {
+              left: dot.x - 4 * k,
+              top: dot.y - 3 * k,
+              width: 8 * k,
+              height: 6 * k,
+              transform: [{ rotate: `${dot.angle}deg` }],
+              animationName: dotIn,
+              animationDuration: '0.05s',
+              animationDelay: `${dot.delay}s`,
+              animationFillMode: 'both',
+            },
+          ]}
+        />
+      ))}
+      <Animated.View
+        style={[
+          styles.vehicle,
+          {
+            left: -29 * k,
+            top: -18 * k,
+            width: 58 * k,
+            height: 36 * k,
+            paddingRight: 16 * k,
+            borderRadius: 7 * k,
+          },
+          s.vehicle,
+        ]}
+      >
+        {[0, 1, 2, 3, 4].map((i) => (
+          <View key={i} style={{ width: 2 * k, height: 4.5 * k, backgroundColor: colors.ticket }} />
+        ))}
+      </Animated.View>
 
-/** "Yeni bilet kes" düğmesine dönüşen boş bilet. Bittiğinde gerçek düğmeyle birebir aynıdır. */
-export function MorphingTicket({ motion }: { motion: OpeningMotion }) {
-  return (
-    <Animated.View style={[styles.morph, motion.morph]}>
-      <Animated.View style={[styles.perforation, motion.perforation]}>
-        <Perforation vertical length={TICKET_HEIGHT} />
-      </Animated.View>
-      <Animated.View style={[ticketStyles.hole, { top: -11 }, motion.holeTop]} />
-      <Animated.View style={[ticketStyles.hole, { bottom: -11 }, motion.holeBottom]} />
-      <Animated.View style={motion.plus}>
-        <Icon name="plus" />
-      </Animated.View>
-      <Animated.View style={motion.label}>
-        <Title style={styles.label}>Yeni bilet kes</Title>
+      {['Konum', 'Alarmı'].map((word, row) => (
+        <View key={word} style={[styles.word, { left: 28 * k, bottom: (row === 0 ? 102 : 26) * s.sy }]}>
+          {[...word].map((letter, i) => (
+            <Animated.View key={i} style={s.letter(row, i)}>
+              <Title style={[styles.letter, letters]} allowFontScaling={false}>
+                {letter}
+              </Title>
+            </Animated.View>
+          ))}
+        </View>
+      ))}
+
+      <Animated.View
+        style={[
+          styles.cover,
+          {
+            left: s.target.x - s.radius,
+            top: s.target.y - s.radius,
+            width: s.radius * 2,
+            height: s.radius * 2,
+            borderRadius: s.radius,
+          },
+          s.cover,
+        ]}
+      />
+      <Animated.View
+        style={[
+          styles.pin,
+          { left: s.target.x - (PIN_WIDTH * pin) / 2, top: s.target.y - PIN_HEIGHT * pin * 0.965 },
+          s.pin,
+        ]}
+      >
+        <Pin scale={pin} />
       </Animated.View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  name: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center' },
-  letter: { fontFamily: fonts.black, letterSpacing: -2, color: colors.white },
-  blank: { position: 'absolute', left: 16, right: 16, top: 0, backgroundColor: colors.ticketOff },
-  perforation: { position: 'absolute', right: 90, top: 0 },
-  morph: {
+  scene: { backgroundColor: colors.ticket, overflow: 'hidden' },
+  ring: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    borderRadius: 14,
-    overflow: 'hidden',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    borderWidth: 4,
+    borderColor: colors.ink,
+    backgroundColor: 'rgba(232,67,110,0.18)',
   },
-  label: { fontSize: 19 },
+  start: { position: 'absolute', borderRadius: 999, backgroundColor: colors.ink },
+  dot: { position: 'absolute', borderRadius: 999, backgroundColor: colors.ink },
+  vehicle: {
+    position: 'absolute',
+    alignItems: 'flex-end',
+    justifyContent: 'space-evenly',
+    backgroundColor: colors.bg,
+  },
+  word: { position: 'absolute', flexDirection: 'row' },
+  letter: { fontFamily: fonts.black, color: colors.ink },
+  cover: { position: 'absolute', backgroundColor: colors.bg },
+  pin: { position: 'absolute', transformOrigin: '50% 96%' },
 });

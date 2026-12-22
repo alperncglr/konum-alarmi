@@ -106,5 +106,10 @@ export function LiveCircle({ center, meters, scale, visible }: Props) {
 
 const styles = StyleSheet.create({
   anchor: { width: 2, height: 2 },
-  circle: { position: 'absolute', borderWidth: STROKE, borderColor: colors.ink, backgroundColor: colors.pinFill },
+  circle: {
+    position: 'absolute',
+    borderWidth: STROKE,
+    borderColor: colors.ink,
+    backgroundColor: colors.pinFill,
+  },
 });

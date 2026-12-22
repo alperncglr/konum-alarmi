@@ -8,6 +8,8 @@ export type Alarm = {
   /** Takip ediliyor mu? Alarm çaldıktan sonra otomatik kapanır. */
   active: boolean;
   createdAt: number;
+  /** Eski kayıtlarda yok. */
+  starred?: boolean;
 };
 
 export type RingingState = {

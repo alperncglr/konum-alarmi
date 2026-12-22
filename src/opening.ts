@@ -1,33 +1,22 @@
-import type { CSSAnimationKeyframes } from 'react-native-reanimated';
-import { cubicBezier } from 'react-native-reanimated';
+import { cubicBezier, type CSSAnimationKeyframes } from 'react-native-reanimated';
 import { easeIn, easeOut, springy } from './motion';
-import { colors } from './theme';
 
 /**
- * Açılış: biletler destede yelpaze gibi açılır, listedeki yerlerine dizilir; en alttaki boş bilet
- * "Yeni bilet kes" düğmesine dönüşür. Hareketler gerçek biletlerin kendi yerlerine göre
- * hesaplanır, bu yüzden bitiş yeri her ekranda tutar.
+ * Açılış: küçük bilet noktalı rotayı izler, vardığı yere pin düşer, pinin değdiği noktadan büyüyen
+ * daire ekranı kaplar ve listenin ögeleri tek tek zıplayarak gelir. Zamanlar saniye cinsindendir.
  */
-export const DECK_SIZE = 3;
-export const BUTTON_HEIGHT = 58;
-const TICKET_HEIGHT = 146;
+const ROUTE_START = 0.1;
+const ROUTE_END = 1.75;
+const LETTERS = 1.8;
+const COVER_START = 2.8;
+const COVER_END = 3.3;
+const POP_GAP = 0.045;
+const POP = 0.45;
 
-/** Saniye cinsinden zamanlar. */
-const SPREAD = 0.45;
-const SPREAD_END = 0.85;
-const DEAL = 1.4;
-const FOLD = 1.3;
-const FOLD_END = 1.58;
-const MORPH = 0.7;
-
-/** Biletler başlığa taşmasın diye yaylanması az. */
-const settle = cubicBezier(0.3, 1.16, 0.5, 1);
-const morphEase = cubicBezier(0.6, -0.12, 0.2, 1.1);
-
-type Easing = ReturnType<typeof cubicBezier>;
+type Easing = ReturnType<typeof cubicBezier> | 'linear';
 type Step = [at: number, style: object, easing?: Easing];
 
-function animation(steps: Step[]) {
+export function animation(steps: Step[]) {
   const total = steps[steps.length - 1][0];
   const frames: Record<string, object> = {};
   for (const [at, style, easing] of steps) {
@@ -43,99 +32,192 @@ function animation(steps: Step[]) {
   };
 }
 
-const at = (translateX: number, translateY: number, scale: number, rotate: number) => ({
-  transform: [{ translateX }, { translateY }, { scale }, { rotate: `${rotate}deg` }],
-});
-
-type Screen = { height: number; top: number; bottom: number };
-
-/** `tickets`: destedeki kayıtlı bilet sayısı (en çok DECK_SIZE). */
-export function openingMotion(tickets: number, screen: Screen) {
-  const deck = screen.height * 0.51;
-  const enter = screen.height * 0.62;
-  const buttonY = screen.height - screen.bottom - BUTTON_HEIGHT;
-  const empty = tickets === 0;
-  const scale = tickets > 1 ? 0.8 : 0.84;
-  const [dx, dy, angle] = tickets > 1 ? [18, 32, 9] : empty ? [20, 34, 13] : [24, 44, 14];
-  // Hiç bilet yoksa üç boş bilet açılır; varsa destenin sonunda tek boş bilet durur.
-  const middle = empty ? 1 : tickets / 2;
-  const spread = (i: number, y: number) =>
-    at((i - middle) * dx, y + (i - middle) * dy, scale, (i - middle) * angle);
-  const arrive = (y: number): Step[] => [
-    [0, at(0, y + enter, scale, 0), easeOut],
-    [SPREAD, at(0, y, scale, 0), springy],
-  ];
-
-  const deal = Array.from({ length: tickets }, (_, i) => {
-    const y = deck - (screen.top + i * (TICKET_HEIGHT + 12));
-    const start = DEAL + i * 0.09;
-    return animation([
-      ...arrive(y),
-      [SPREAD_END, spread(i, y)],
-      [start, spread(i, y), settle],
-      [start + 0.55, at(0, 0, 1, 0)],
-    ]);
-  });
-
-  /** Boş destede arkada kalan iki bilet; öndekinin altında toplanıp kaybolur. */
-  const folded = empty
-    ? [2, 1].map((i) =>
-        animation([
-          ...arrive(deck).map(([t, s, e]): Step => [t, { ...s, opacity: 1 }, e]),
-          [SPREAD_END, { ...spread(i, deck), opacity: 1 }],
-          [FOLD, { ...spread(i, deck), opacity: 1 }, easeOut],
-          [FOLD_END, { ...at(0, deck, scale, 0), opacity: 1 }],
-          [FOLD_END + 0.02, { ...at(0, deck, scale, 0), opacity: 0 }],
-        ]),
-      )
-    : [];
-
-  const start = empty ? FOLD_END : DEAL;
-  const end = start + MORPH;
-  const y = deck - buttonY;
-  const paper = { height: TICKET_HEIGHT, backgroundColor: empty ? colors.ticket : colors.ticketLight };
-  const self = empty ? 0 : tickets;
-  const morph = animation([
-    ...arrive(y).map(([t, s, e]): Step => [t, { ...s, ...paper }, e]),
-    [SPREAD_END, { ...spread(self, y), ...paper }],
-    ...(empty ? [[FOLD, { ...spread(self, y), ...paper }, easeOut] as Step] : []),
-    [start, { ...(empty ? at(0, y, scale, 0) : spread(self, y)), ...paper }, morphEase],
-    [end, { ...at(0, 0, 1, 0), height: BUTTON_HEIGHT, backgroundColor: colors.pink }],
-  ]);
-
-  const after = (delay: number, from: object, to: object, duration: number, easing: Easing) => ({
-    animationName: { from, to } as CSSAnimationKeyframes,
-    animationDuration: `${duration}s` as const,
-    animationDelay: `${start + delay}s` as const,
-    animationTimingFunction: easing,
-    animationFillMode: 'both' as const,
-  });
-
+/** Listenin `i`. ögesinin, daire ekranı kapladıktan sonra yerinde zıplayarak gelişi. */
+export function popIn(i: number) {
   return {
-    deal,
-    folded,
-    morph,
-    perforation: after(0, { transform: [{ scaleY: 1 }] }, { transform: [{ scaleY: 0 }] }, 0.3, easeIn),
-    holeTop: after(0, { transform: [{ translateY: 0 }] }, { transform: [{ translateY: -14 }] }, 0.3, easeOut),
-    holeBottom: after(0, { transform: [{ translateY: 0 }] }, { transform: [{ translateY: 14 }] }, 0.3, easeOut),
-    plus: after(
-      0.3,
-      { opacity: 0, transform: [{ scale: 0 }, { rotate: '-180deg' }] },
-      { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
-      0.42,
-      springy,
-    ),
-    label: after(
-      0.34,
-      { opacity: 0, transform: [{ translateX: -14 }] },
-      { opacity: 1, transform: [{ translateX: 0 }] },
-      0.36,
-      easeOut,
-    ),
-    /** Liste başlığının belirmeye başladığı ve açılışın bittiği an (ms). */
-    revealAt: (start + 0.3) * 1000,
-    doneAt: (end + 0.15) * 1000,
+    animationName: {
+      from: { opacity: 0, transform: [{ scale: 0.35 }] },
+      to: { opacity: 1, transform: [{ scale: 1 }] },
+    } as CSSAnimationKeyframes,
+    animationDuration: `${POP}s` as const,
+    animationDelay: `${COVER_END + i * POP_GAP}s` as const,
+    animationTimingFunction: springy,
+    animationFillMode: 'both' as const,
   };
 }
 
-export type OpeningMotion = ReturnType<typeof openingMotion>;
+export type Entrance = ReturnType<typeof popIn>;
+
+/** `items` öge zıplayınca açılışın bittiği an (ms). */
+export const openingEnd = (items: number) => (COVER_END + items * POP_GAP + POP) * 1000;
+
+type Point = { x: number; y: number };
+
+/** 390x844'lük çizimdeki rota, art arda üç eğri. */
+const ROUTE: Point[][] = [
+  [
+    { x: 60, y: 640 },
+    { x: 60, y: 520 },
+    { x: 330, y: 600 },
+    { x: 318, y: 470 },
+  ],
+  [
+    { x: 318, y: 470 },
+    { x: 306, y: 340 },
+    { x: 90, y: 430 },
+    { x: 120, y: 330 },
+  ],
+  [
+    { x: 120, y: 330 },
+    { x: 150, y: 230 },
+    { x: 195, y: 260 },
+    { x: 195, y: 236 },
+  ],
+];
+
+const bezier = (a: number, b: number, c: number, d: number, t: number) =>
+  (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d;
+
+/** Yavaş kalkıp yavaş duran bilet: cubic-bezier(.45, 0, .5, 1), t anındaki yol oranı. */
+function travelled(t: number) {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (bezier(0, 0.45, 0.5, 1, mid) < t) lo = mid;
+    else hi = mid;
+  }
+  return bezier(0, 0, 1, 1, lo);
+}
+
+export function openingScene(width: number, height: number) {
+  const sx = width / 390;
+  const sy = height / 844;
+  // Rotayı eşit aralıklı noktalara böl.
+  const points: (Point & { at: number })[] = [];
+  let length = 0;
+  for (const [a, b, c, d] of ROUTE) {
+    for (let i = points.length ? 1 : 0; i <= 80; i++) {
+      const x = bezier(a.x, b.x, c.x, d.x, i / 80) * sx;
+      const y = bezier(a.y, b.y, c.y, d.y, i / 80) * sy;
+      const last = points[points.length - 1];
+      if (last) length += Math.hypot(x - last.x, y - last.y);
+      points.push({ x, y, at: length });
+    }
+  }
+  const along = (s: number) => {
+    const i = Math.min(
+      Math.max(
+        points.findIndex((q) => q.at >= s),
+        1,
+      ),
+      points.length - 1,
+    );
+    const a = points[i - 1];
+    const b = points[i];
+    const k = (s - a.at) / (b.at - a.at || 1);
+    return {
+      x: a.x + (b.x - a.x) * k,
+      y: a.y + (b.y - a.y) * k,
+      angle: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI,
+    };
+  };
+
+  const FRAMES = 44;
+  const span = ROUTE_END - ROUTE_START;
+  const frames: { t: number; s: number; x: number; y: number; angle: number }[] = [];
+  for (let i = 0; i <= FRAMES; i++) {
+    const s = travelled(i / FRAMES) * length;
+    const q = along(s);
+    // Açı -180/180 sınırını geçerken bilet ters dönmesin.
+    const before = frames[i - 1]?.angle ?? q.angle;
+    const angle = q.angle - Math.round((q.angle - before) / 360) * 360;
+    frames.push({ t: ROUTE_START + (i / FRAMES) * span, s, x: q.x, y: q.y, angle });
+  }
+  const place = (f: (typeof frames)[number]) => ({
+    transform: [{ translateX: f.x }, { translateY: f.y }, { rotate: `${f.angle}deg` }],
+  });
+  const lastFrame = frames[FRAMES];
+  const vehicle = animation([
+    [0, { ...place(frames[0]), opacity: 1 }],
+    ...frames.map((f): Step => [f.t, { ...place(f), opacity: 1 }]),
+    [ROUTE_END + 0.03, { ...place(lastFrame), opacity: 0 }],
+  ]);
+
+  const step = 16 * sx;
+  const dots = Array.from({ length: Math.floor(length / step) + 1 }, (_, i) => {
+    const s = i * step;
+    const next = frames.findIndex((f) => f.s >= s);
+    const a = frames[Math.max(next - 1, 0)];
+    const b = frames[Math.max(next, 0)];
+    const k = b.s > a.s ? (s - a.s) / (b.s - a.s) : 0;
+    return { ...along(s), delay: a.t + (b.t - a.t) * k };
+  });
+
+  const away = -300 * sy;
+  const at = (translateY: number, scaleX = 1, scaleY = 1) => ({
+    transform: [{ translateY }, { scaleX }, { scaleY }],
+  });
+  const pin = animation([
+    [0, at(away)],
+    [1.42, at(away), cubicBezier(0.5, 0, 0.9, 0.6)],
+    [1.75, at(0)],
+    [1.83, at(0, 1.25, 0.72), easeOut],
+    [2, at(-30 * sx, 0.95, 1.06), cubicBezier(0.42, 0, 1, 1)],
+    [2.15, at(0)],
+    [2.21, at(0, 1.1, 0.9)],
+    [2.3, at(0)],
+    [2.7, at(0), springy],
+    [2.84, at(0, 1.2, 0.75), easeIn],
+    [3.02, at(away)],
+  ]);
+
+  const ring = (from: number) =>
+    animation([
+      [0, { opacity: 0, transform: [{ scale: 0.001 }] }],
+      [from, { opacity: 0, transform: [{ scale: 0.001 }] }],
+      [from + 0.01, { opacity: 1, transform: [{ scale: 0.001 }] }, easeOut],
+      [from + 0.8, { opacity: 0, transform: [{ scale: 1.5 }] }],
+    ]);
+
+  const letter = (row: number, i: number) => ({
+    animationName: {
+      from: { opacity: 0, transform: [{ translateY: 50 * sx }, { scale: 0.4 }, { rotate: '14deg' }] },
+      to: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }, { rotate: '0deg' }] },
+    } as CSSAnimationKeyframes,
+    animationDuration: '0.38s' as const,
+    animationDelay: `${LETTERS + row * 0.15 + i * 0.04}s` as const,
+    animationTimingFunction: springy,
+    animationFillMode: 'both' as const,
+  });
+
+  const target = { x: 195 * sx, y: 236 * sy };
+  const radius = Math.hypot(Math.max(target.x, width - target.x), Math.max(target.y, height - target.y)) + 8;
+  const cover = animation([
+    [0, { opacity: 0, transform: [{ scale: 0.001 }] }],
+    [COVER_START, { opacity: 0, transform: [{ scale: 0.001 }] }],
+    [COVER_START + 0.01, { opacity: 1, transform: [{ scale: 0.001 }] }, easeIn],
+    [COVER_END, { opacity: 1, transform: [{ scale: 1 }] }],
+  ]);
+  /** Daire ekranı kapladığı an sahne kalkar, altındaki liste görünür. */
+  const scene = animation([
+    [0, { opacity: 1 }],
+    [COVER_END, { opacity: 1 }],
+    [COVER_END + 0.01, { opacity: 0 }],
+  ]);
+
+  return {
+    sx,
+    sy,
+    start: points[0],
+    target,
+    radius,
+    dots,
+    vehicle,
+    pin,
+    rings: [ring(1.76), ring(2.16)],
+    letter,
+    cover,
+    scene,
+  };
+}

@@ -1,18 +1,22 @@
-import { StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
 import { easeIn, easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
-import type { OpeningMotion } from '../opening';
+import type { Entrance } from '../opening';
 import type { Alarm } from '../types';
-import { Button, Mono, Perforation, Title, Toggle } from './ui';
+import SwipeToTear from './SwipeToTear';
+import { Button, Mono, Perforation, Star, Title, Toggle } from './ui';
 
 export const TICKET_HEIGHT = 146;
 export const TICKET_GAP = 12;
+/** Biletlerin ekran kenarına uzaklığı. */
+export const TICKET_MARGIN = 16;
 const STUB_WIDTH = 92;
 
 /** Biletin o an oynattığı kısa hareket. */
-export type TicketEffect = 'on' | 'off' | 'new' | 'shift';
+export type TicketEffect = 'on' | 'off' | 'new' | 'shift' | 'rise' | 'star';
 
 const press = {
   '0%': { transform: [{ scale: 1 }, { rotate: '0deg' }] },
@@ -36,17 +40,29 @@ const shift = {
   '0%': { transform: [{ translateY: -(TICKET_HEIGHT + TICKET_GAP) }] },
   '100%': { transform: [{ translateY: 0 }] },
 };
+/** Üstündeki bilet silinince boşluğu doldurur. */
+const rise = {
+  '0%': { transform: [{ translateY: TICKET_HEIGHT + TICKET_GAP }] },
+  '100%': { transform: [{ translateY: 0 }] },
+};
+const starStamp = {
+  '0%': { opacity: 0, transform: [{ scale: 3.4 }, { rotate: '-40deg' }] },
+  '65%': { opacity: 1, transform: [{ scale: 0.82 }, { rotate: '6deg' }] },
+  '100%': { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
+};
 const stamp = {
   '0%': { opacity: 0, transform: [{ scale: 2.6 }, { rotate: '-16deg' }] },
   '70%': { opacity: 1, transform: [{ scale: 0.88 }, { rotate: '0deg' }] },
   '100%': { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
 };
 
-const BODY_EFFECTS = {
+export const BODY_EFFECTS = {
   on: { animationName: press, animationDuration: 450, animationTimingFunction: springy },
   off: { animationName: shake, animationDuration: 400, animationTimingFunction: 'ease' },
   new: { animationName: drop, animationDuration: 800, animationTimingFunction: easeOut },
   shift: { animationName: shift, animationDuration: 550, animationTimingFunction: springy },
+  rise: { animationName: rise, animationDuration: 500, animationTimingFunction: springy },
+  star: undefined,
 } as const;
 
 type Props = {
@@ -56,90 +72,165 @@ type Props = {
   index: number;
   /** Harita ekranına geçilirken bilet soldan dışarı kayar. */
   away: boolean;
-  /** Silinirken sağdan dışarı kayar. */
-  removing: boolean;
   effect?: TicketEffect;
-  /** Uygulama açılırken desteden listeye geliş hareketi. */
-  entrance?: OpeningMotion['deal'][number];
+  /** Uygulama açılırken yerinde zıplayarak gelir. */
+  entrance?: Entrance;
+  /** Sil ve Yıldızla düğmeleri açık mı? */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onPress: () => void;
-  onLongPress: () => void;
   onToggle: (active: boolean) => void;
+  onStar: () => void;
+  onDelete: () => void;
 };
 
-export default function Ticket(props: Props) {
-  const { alarm, distance, index, away, removing, effect, entrance, onPress, onLongPress, onToggle } = props;
+type FaceProps = Pick<Props, 'alarm' | 'distance' | 'effect' | 'onPress' | 'onToggle' | 'onDelete'> & {
+  onLongPress: () => void;
+};
+
+function TicketFace({ alarm, distance, effect, onPress, onLongPress, onToggle, onDelete }: FaceProps) {
   const reduced = useReducedMotion();
   const cut = new Date(alarm.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
-  const out = away || removing;
+  const stamped = effect === 'on' || effect === 'off' || effect === 'new';
+
+  return (
+    <Animated.View
+      style={[
+        styles.ticket,
+        {
+          backgroundColor: alarm.active ? colors.ticket : colors.ticketOff,
+          transitionProperty: 'backgroundColor',
+          transitionDuration: reduced ? 0 : 350,
+        },
+      ]}
+    >
+      <Button
+        style={styles.flex}
+        faceStyle={styles.info}
+        onPress={onPress}
+        onLongPress={onLongPress}
+        accessibilityLabel={`${alarm.name} biletini değiştir${alarm.starred ? ', yıldızlı' : ''}`}
+        accessibilityHint="Silmek ya da yıldızlamak için sağa kaydır veya basılı tut"
+        accessibilityActions={[{ name: 'delete', label: 'Sil' }]}
+        onAccessibilityAction={onDelete}
+      >
+        <Mono>{cut}</Mono>
+        <Title style={styles.name} numberOfLines={2}>
+          {alarm.name}
+        </Title>
+        <View style={styles.facts}>
+          <Mono>Uzaklık {distance === null ? '–' : formatDistance(distance)}</Mono>
+          <Mono>Kala {formatDistance(alarm.radius)}</Mono>
+        </View>
+      </Button>
+      <Perforation vertical length={TICKET_HEIGHT} />
+      <View style={styles.stub}>
+        <Toggle value={alarm.active} onChange={onToggle} label={`${alarm.name} takibi`} />
+        <Animated.View
+          style={
+            stamped && !reduced
+              ? {
+                  animationName: stamp,
+                  animationDuration: 400,
+                  animationDelay: effect === 'new' ? 600 : 0,
+                  animationFillMode: 'backwards',
+                  animationTimingFunction: 'ease-in',
+                }
+              : undefined
+          }
+        >
+          <Mono>{alarm.active ? 'Geçerli' : 'Kapalı'}</Mono>
+        </Animated.View>
+      </View>
+      {alarm.starred && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.star,
+            effect === 'star' &&
+              !reduced && {
+                animationName: starStamp,
+                animationDuration: 380,
+                animationTimingFunction: 'ease-in',
+              },
+          ]}
+        >
+          <Star size={30} filled />
+        </Animated.View>
+      )}
+      <View style={[styles.hole, { top: -11 }]} />
+      <View style={[styles.hole, { bottom: -11 }]} />
+    </Animated.View>
+  );
+}
+
+const nothing = () => {};
+
+export default function Ticket(props: Props) {
+  const {
+    alarm,
+    distance,
+    index,
+    away,
+    effect,
+    entrance,
+    open,
+    onOpenChange,
+    onPress,
+    onToggle,
+    onStar,
+    onDelete,
+  } = props;
+  const reduced = useReducedMotion();
+  const { width } = useWindowDimensions();
+  const [active, setActive] = useState(false);
+  const swiping = useRef(false);
 
   return (
     <Animated.View
       style={{
-        // Destede ilk bilet en üstte durur.
-        zIndex: entrance ? 10 - index : 0,
-        opacity: out ? 0 : 1,
-        transform: [
-          { translateX: removing ? 440 : away ? -460 : 0 },
-          { rotate: removing ? '8deg' : away ? '-9deg' : '0deg' },
-        ],
+        zIndex: active ? 5 : 0,
+        opacity: away ? 0 : 1,
+        transform: [{ translateX: away ? -460 : 0 }, { rotate: away ? '-9deg' : '0deg' }],
         transitionProperty: ['transform', 'opacity'],
         transitionDuration: reduced ? 0 : 480,
-        transitionDelay: reduced || removing || effect ? 0 : index * 60,
-        transitionTimingFunction: out ? easeIn : easeOut,
+        transitionDelay: reduced || effect ? 0 : index * 60,
+        transitionTimingFunction: away ? easeIn : easeOut,
       }}
     >
       <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
-        <Animated.View
-          style={[
-            styles.ticket,
-            {
-              backgroundColor: alarm.active ? colors.ticket : colors.ticketOff,
-              transitionProperty: 'backgroundColor',
-              transitionDuration: reduced ? 0 : 350,
-            },
-          ]}
+        <SwipeToTear
+          width={width - TICKET_MARGIN * 2}
+          height={TICKET_HEIGHT}
+          name={alarm.name}
+          starred={!!alarm.starred}
+          open={open}
+          onOpenChange={onOpenChange}
+          onStar={onStar}
+          onDelete={onDelete}
+          onActiveChange={setActive}
+          swiping={swiping}
+          copy={
+            <TicketFace
+              alarm={alarm}
+              distance={distance}
+              onPress={nothing}
+              onLongPress={nothing}
+              onToggle={nothing}
+              onDelete={nothing}
+            />
+          }
         >
-          <Button
-            style={styles.flex}
-            faceStyle={styles.info}
-            onPress={onPress}
-            onLongPress={onLongPress}
-            accessibilityLabel={`${alarm.name} biletini değiştir`}
-            accessibilityHint="Silmek için basılı tut"
-            accessibilityActions={[{ name: 'delete', label: 'Sil' }]}
-            onAccessibilityAction={onLongPress}
-          >
-            <Mono>{cut}</Mono>
-            <Title style={styles.name} numberOfLines={2}>
-              {alarm.name}
-            </Title>
-            <View style={styles.facts}>
-              <Mono>Uzaklık {distance === null ? '–' : formatDistance(distance)}</Mono>
-              <Mono>Kala {formatDistance(alarm.radius)}</Mono>
-            </View>
-          </Button>
-          <Perforation vertical length={TICKET_HEIGHT} />
-          <View style={styles.stub}>
-            <Toggle value={alarm.active} onChange={onToggle} label={`${alarm.name} takibi`} />
-            <Animated.View
-              style={
-                effect && effect !== 'shift' && !reduced
-                  ? {
-                      animationName: stamp,
-                      animationDuration: 400,
-                      animationDelay: effect === 'new' ? 600 : 0,
-                      animationFillMode: 'backwards',
-                      animationTimingFunction: 'ease-in',
-                    }
-                  : undefined
-              }
-            >
-              <Mono>{alarm.active ? 'Geçerli' : 'Kapalı'}</Mono>
-            </Animated.View>
-          </View>
-          <View style={[styles.hole, { top: -11 }]} />
-          <View style={[styles.hole, { bottom: -11 }]} />
-        </Animated.View>
+          <TicketFace
+            alarm={alarm}
+            distance={distance}
+            effect={effect}
+            onPress={() => !swiping.current && onPress()}
+            onLongPress={() => !swiping.current && onOpenChange(true)}
+            onToggle={(on) => !swiping.current && onToggle(on)}
+            onDelete={onDelete}
+          />
+        </SwipeToTear>
       </Animated.View>
     </Animated.View>
   );
@@ -152,6 +243,7 @@ const styles = StyleSheet.create({
   name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14 },
   stub: { width: STUB_WIDTH - 2, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  star: { position: 'absolute', right: STUB_WIDTH + 10, top: 10 },
   hole: {
     position: 'absolute',
     right: STUB_WIDTH - 12,
@@ -161,6 +253,3 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
 });
-
-/** Açılıştaki boş biletler de aynı kalıbı kullanır. */
-export const ticketStyles = { ticket: styles.ticket, hole: styles.hole };
