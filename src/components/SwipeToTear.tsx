@@ -27,7 +27,7 @@ import { Icon, Star, Title } from './ui';
 // Paketin tipleri React 19 ile uyuşmuyor.
 const MaskedView = RawMaskedView as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
-/** Parmağın yolu (pt): düğmeler açık durur, yırtılma başlar, bilet atılır. */
+/** Parmağın yolu (pt): düğmeler açık durur, yırtılma başlar, bırakılırsa bilet atılır. */
 const OPEN = 180;
 const TEAR = 192;
 const THROW = 250;
@@ -117,7 +117,7 @@ type Props = {
 
 /**
  * Sağa kaydırınca Sil ve Yıldızla açılır ve bekler. Daha çok çekilince Sil biletin arkasından büyür,
- * bilet yırtılır; geri çekilince yırtık kapanır, sonuna varınca bilet kopup gider.
+ * bilet yırtılır; geri çekilince yırtık kapanır. Bilet yalnızca parmak sınırın ötesinde kalkınca kopup gider.
  */
 export default function SwipeToTear(props: Props) {
   const {
@@ -143,6 +143,7 @@ export default function SwipeToTear(props: Props) {
   const flight = useSharedValue(0);
   /** 0-1: Sil'in satırın sonuna kadar büyümesi. */
   const grow = useSharedValue(0);
+  const bin = useSharedValue(1);
   // Parçalar ağır olduğu için yalnızca bilet hareket ederken çizilir.
   const [armed, setArmed] = useState(false);
 
@@ -189,17 +190,17 @@ export default function SwipeToTear(props: Props) {
     onUpdate: (e) => {
       if (thrown.value || !dragging.value) return;
       const to = from.value + e.translationX;
-      if (to >= THROW) {
-        x.value = THROW;
-        throwAway();
-        return;
-      }
       x.value = to < 0 ? Math.max(-14, to * 0.15) : to;
     },
-    onFinalize: () => {
+    onFinalize: (e) => {
       if (!dragging.value) return;
       dragging.value = false;
       if (thrown.value) return;
+      // Hareketi sistem keserse (arama, bildirim paneli) parmak kalkmış sayılmaz, bilet silinmez.
+      if (x.value >= THROW && !e.canceled) {
+        throwAway();
+        return;
+      }
       const stay = x.value > (from.value > 60 ? 130 : 70);
       settle(stay ? OPEN : 0);
       scheduleOnRN(settled, stay);
@@ -242,6 +243,20 @@ export default function SwipeToTear(props: Props) {
       grow.value = withTiming(torn ? 1 : 0, { duration: 420, easing: Easing.bezier(0.4, 0.1, 0.25, 1) });
     },
   );
+
+  // Sınır geçilince çöp kutusu büyür: parmak şimdi kalkarsa bilet silinecek.
+  useAnimatedReaction(
+    () => x.value >= THROW,
+    (ready, before) => {
+      if (ready === before || before === null) return;
+      bin.value = reduced
+        ? ready
+          ? 1.35
+          : 1
+        : withSpring(ready ? 1.35 : 1, { duration: 260, dampingRatio: 0.5 });
+    },
+  );
+  const binSize = useAnimatedStyle(() => ({ transform: [{ scale: bin.value }] }));
 
   const under = useAnimatedStyle(() => ({
     opacity: x.value > 0.5 ? 1 - clamp01((flight.value - 0.55) * 3) : 0,
@@ -334,7 +349,9 @@ export default function SwipeToTear(props: Props) {
               accessibilityRole="button"
               accessibilityLabel={`${name} biletini sil`}
             >
-              <Icon name="trash" size={30} color={colors.white} />
+              <Animated.View style={binSize}>
+                <Icon name="trash" size={30} color={colors.white} />
+              </Animated.View>
               <Animated.View style={deleteLabel}>
                 <Title style={[styles.label, { color: colors.white }]}>Sil</Title>
               </Animated.View>
