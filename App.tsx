@@ -94,40 +94,46 @@ export default function App() {
       <GestureHandlerRootView style={styles.root}>
         <StatusBar style="light" />
         {settings?.demoMode && hasActive && !ringing && <DemoWatcher onCheck={checkRinging} />}
-        <AlarmListScreen
-          settings={settings}
-          onChangeSettings={changeSettings}
-          away={listAway}
-          event={event}
-          opening={opening}
-          onNew={() => openMap(null)}
-          onEdit={openMap}
-          onTestRing={checkRinging}
-        />
-        {map && (
-          <MapScreen
-            editing={map.editing}
-            onSaved={(alarm) => {
-              setListAway(false);
-              setEvent({ id: alarm.id, type: map.editing ? 'edited' : 'created', at: Date.now() });
-              checkRinging();
-            }}
-            onCancel={() => setListAway(false)}
-            onClosed={() => setMap(null)}
+        <View style={styles.list} pointerEvents="box-none">
+          <AlarmListScreen
+            settings={settings}
+            onChangeSettings={changeSettings}
+            away={listAway}
+            event={event}
+            opening={opening}
+            onNew={() => openMap(null)}
+            onEdit={openMap}
+            onTestRing={checkRinging}
           />
+        </View>
+        {map && (
+          <View style={styles.map} pointerEvents="box-none">
+            <MapScreen
+              editing={map.editing}
+              onSaved={(alarm) => {
+                setListAway(false);
+                setEvent({ id: alarm.id, type: map.editing ? 'edited' : 'created', at: Date.now() });
+                checkRinging();
+              }}
+              onCancel={() => setListAway(false)}
+              onClosed={() => setMap(null)}
+            />
+          </View>
         )}
         {ringing && (
-          <RingingScreen
-            key={ringing.startedAt}
-            ringing={ringing}
-            onClosing={() => {
-              dismissedAt.current = ringing.startedAt;
-            }}
-            onClosed={() => {
-              setRingingState(null);
-              setEvent({ id: ringing.alarmId, type: 'rang', at: Date.now() });
-            }}
-          />
+          <View style={styles.ringing} pointerEvents="box-none">
+            <RingingScreen
+              key={ringing.startedAt}
+              ringing={ringing}
+              onClosing={() => {
+                dismissedAt.current = ringing.startedAt;
+              }}
+              onClosed={() => {
+                setRingingState(null);
+                setEvent({ id: ringing.alarmId, type: 'rang', at: Date.now() });
+              }}
+            />
+          </View>
         )}
       </GestureHandlerRootView>
     </SafeAreaProvider>
@@ -136,4 +142,9 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  // Telefonda sırası verilmeyen katmanın içindeki zIndex'ler dışarı taşar ve liste, alarm ekranının
+  // üstüne çıkıp "Alarmı durdur"u kapatır. Bu yüzden her ekranın sırası açıkça verilir.
+  list: { ...StyleSheet.absoluteFill, zIndex: 0 },
+  map: { ...StyleSheet.absoluteFill, zIndex: 1 },
+  ringing: { ...StyleSheet.absoluteFill, zIndex: 2 },
 });
