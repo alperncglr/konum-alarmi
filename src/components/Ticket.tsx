@@ -9,7 +9,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
-import { easeIn, easeOut, springy } from '../motion';
+import { easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
 import type { Entrance } from '../opening';
 import type { Alarm } from '../types';
@@ -95,8 +95,6 @@ type Props = {
   distance: number | null;
   /** Listedeki sırası; biletler sırayla kayar. */
   index: number;
-  /** Harita ekranına geçilirken bilet soldan dışarı kayar. */
-  away: boolean;
   effect?: TicketEffect;
   /** Son değişiklik sıralama mıydı, yoksa bilet mi eklendi / silindi. */
   sorting: boolean;
@@ -198,7 +196,6 @@ export default function Ticket(props: Props) {
     alarm,
     distance,
     index,
-    away,
     effect,
     sorting,
     entrance,
@@ -221,50 +218,39 @@ export default function Ticket(props: Props) {
       // Açılıp kapatılan bilet diğerlerinin üstünden geçer.
       style={[styles.place, { zIndex: active ? 5 : effect === 'on' || effect === 'off' ? 4 : 0 }, place]}
     >
-      <Animated.View
-        style={{
-          opacity: away ? 0 : 1,
-          transform: [{ translateX: away ? -460 : 0 }, { rotate: away ? '-9deg' : '0deg' }],
-          transitionProperty: ['transform', 'opacity'],
-          transitionDuration: reduced ? 0 : 480,
-          transitionDelay: reduced || effect ? 0 : index * 60,
-          transitionTimingFunction: away ? easeIn : easeOut,
-        }}
-      >
-        <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
-          <SwipeToTear
-            width={width - TICKET_MARGIN * 2}
-            height={TICKET_HEIGHT}
-            name={alarm.name}
-            starred={!!alarm.starred}
-            open={open}
-            onOpenChange={onOpenChange}
-            onStar={onStar}
-            onDelete={onDelete}
-            onActiveChange={setActive}
-            swiping={swiping}
-            copy={
-              <TicketFace
-                alarm={alarm}
-                distance={distance}
-                onPress={nothing}
-                onLongPress={nothing}
-                onToggle={nothing}
-                onDelete={nothing}
-              />
-            }
-          >
+      <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
+        <SwipeToTear
+          width={width - TICKET_MARGIN * 2}
+          height={TICKET_HEIGHT}
+          name={alarm.name}
+          starred={!!alarm.starred}
+          open={open}
+          onOpenChange={onOpenChange}
+          onStar={onStar}
+          onDelete={onDelete}
+          onActiveChange={setActive}
+          swiping={swiping}
+          copy={
             <TicketFace
               alarm={alarm}
               distance={distance}
-              effect={effect}
-              onPress={() => !swiping.current && onPress()}
-              onLongPress={() => !swiping.current && onOpenChange(true)}
-              onToggle={(on) => !swiping.current && onToggle(on)}
-              onDelete={onDelete}
+              onPress={nothing}
+              onLongPress={nothing}
+              onToggle={nothing}
+              onDelete={nothing}
             />
-          </SwipeToTear>
-        </Animated.View>
+          }
+        >
+          <TicketFace
+            alarm={alarm}
+            distance={distance}
+            effect={effect}
+            onPress={() => !swiping.current && onPress()}
+            onLongPress={() => !swiping.current && onOpenChange(true)}
+            onToggle={(on) => !swiping.current && onToggle(on)}
+            onDelete={onDelete}
+          />
+        </SwipeToTear>
       </Animated.View>
     </Animated.View>
   );

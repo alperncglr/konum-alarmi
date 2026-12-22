@@ -9,6 +9,27 @@ export const easeOut = cubicBezier(0.22, 1, 0.36, 1);
 export const easeIn = cubicBezier(0.6, 0, 0.9, 0.4);
 
 /**
+ * Yeni bilet üstteki yarıktan duraklayarak iner: [geçen süre 0-1, yarıkta kalan kısım 0-1].
+ * Liste de aynı adımlarla önünden itilir, bu yüzden iki ekran aynı değerleri kullanır.
+ */
+export const PRINT_STEPS = [
+  [0, 1],
+  [0.18, 0.78],
+  [0.24, 0.78],
+  [0.44, 0.48],
+  [0.5, 0.48],
+  [0.72, 0.16],
+  [0.78, 0.16],
+  [0.93, -0.01],
+  [1, 0],
+] as const;
+export const PRINT_MS = 1000;
+export const PRINT_DELAY = 100;
+/** Geri dönerken bilet yarığa çekilir, liste de peşinden yerine çıkar. */
+export const PULL_MS = 450;
+export const PULL_CURVE = [0.5, 0, 0.2, 1] as const;
+
+/**
  * Art arda oynayan adımlar için zamanlayıcı. Ekran kapanınca bekleyen adımları iptal eder.
  * Telefonda "Hareketi azalt" açıksa beklemeden çalıştırır.
  */

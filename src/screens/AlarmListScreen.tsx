@@ -9,7 +9,14 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import * as Location from 'expo-location';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
 import { activeFirst, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
@@ -17,7 +24,16 @@ import { requestLocationPermissions, syncTracking } from '../tracking';
 import { triggerAlarm } from '../alarm';
 import { IS_EXPO_GO, type Settings } from '../settings';
 import { colors, fonts } from '../theme';
-import { easeOut, springy, useSequence } from '../motion';
+import {
+  easeOut,
+  PRINT_DELAY,
+  PRINT_MS,
+  PRINT_STEPS,
+  PULL_CURVE,
+  PULL_MS,
+  springy,
+  useSequence,
+} from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
 import { OpeningScene } from '../components/Opening';
 import Ticket, { SORT_MS, TICKET_MARGIN, useRowPosition, type TicketEffect } from '../components/Ticket';
@@ -30,7 +46,7 @@ export type ListEvent = { id: string; type: 'created' | 'edited' | 'rang'; at: n
 type Props = {
   settings: Settings | null;
   onChangeSettings: (s: Settings) => void;
-  /** Harita ekranı üstteyken biletler dışarı kayar. */
+  /** Harita ekranı üstteyken liste aşağıda, ekranın dışında durur. */
   away: boolean;
   event: ListEvent | null;
   /** Uygulama yeni açıldıysa rota ve pin hareketini oynatır. */
@@ -51,6 +67,14 @@ const UNDO_IN = {
   animationDuration: 400,
   animationTimingFunction: springy,
 } as const;
+/** Listenin üstündeki başlığın yüksekliği. */
+const HEADER = 56;
+
+const printing = () =>
+  PRINT_STEPS.slice(1).map(([time, k], i) =>
+    withTiming(k, { duration: (time - PRINT_STEPS[i][0]) * PRINT_MS, easing: Easing.linear }),
+  );
+
 const sameOrder = (a: Alarm[], b: Alarm[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const byId = (a: Alarm, b: Alarm) => (a.id < b.id ? -1 : 1);
 
@@ -79,6 +103,21 @@ export default function AlarmListScreen(props: Props) {
   const [phase, setPhase] = useState<'wait' | 'play' | 'done'>(opening && !reduced ? 'wait' : 'done');
   const bottomSpace = Math.max(insets.bottom, 16) + 8;
 
+  const awayRef = useRef(away);
+  /** Yarıktan inen biletin henüz görünmeyen kısmı (0-1). 1 iken liste yerindedir. */
+  const hidden = useSharedValue(1);
+  useEffect(() => {
+    if (awayRef.current === away) return;
+    awayRef.current = away;
+    if (reduced) hidden.value = away ? 0 : 1;
+    else if (away) hidden.value = withDelay(PRINT_DELAY, withSequence(...printing()));
+    else hidden.value = withTiming(1, { duration: PULL_MS, easing: Easing.bezier(...PULL_CURVE) });
+  }, [away, reduced, hidden]);
+  // İnen biletin alt kenarı listeye değince onu önüne katıp aşağı iter.
+  const pushed = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.max(0, screen.height * (1 - hidden.value) - insets.top - HEADER) }],
+  }));
+
   /** Listeyi yeniler; sırası değişen biletler yeni yerine kayarak gider. */
   const show = useCallback((next: Alarm[]) => {
     const before = shown.current;
@@ -96,7 +135,8 @@ export default function AlarmListScreen(props: Props) {
 
   useEffect(() => {
     refresh().finally(() => setPhase((p) => (p === 'wait' ? 'play' : p)));
-    const id = setInterval(refresh, 3000); // arka plan görevi bir alarmı kapatmış olabilir
+    // Arka plan görevi bir alarmı kapatmış olabilir. Harita açıkken bekler: yeni bilet liste dönünce düşsün.
+    const id = setInterval(() => !awayRef.current && refresh(), 3000);
     return () => clearInterval(id);
   }, [refresh]);
 
@@ -260,75 +300,76 @@ export default function AlarmListScreen(props: Props) {
         </Animated.View>
       </Animated.View>
 
-      <ScrollView
-        ref={scroll}
-        // Liste ekrana sığıyorsa kopan parçalar kenarından kesilmeden uçar.
-        style={[styles.flex, fits && styles.overflowing]}
-        onLayout={(e) => measure({ view: e.nativeEvent.layout.height })}
-        onContentSizeChange={(_, h) => measure({ content: h })}
-        onScrollBeginDrag={() => setOpenId(null)}
-        contentContainerStyle={styles.list}
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View style={rowsHeight}>
-          {(phase === 'wait' ? [] : rows).map(({ alarm, i }) => (
-            <Ticket
-              key={alarm.id}
-              alarm={alarm}
-              index={i}
-              distance={here ? distanceMeters(here, alarm) : null}
-              away={away}
-              effect={effects[alarm.id]}
-              sorting={sorting}
-              entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
-              open={openId === alarm.id}
-              onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}
-              onPress={() => closing(() => onEdit(alarm))}
-              onToggle={(v) => closing(() => toggle(alarm, v))}
-              onStar={() => star(alarm)}
-              onDelete={() => remove(alarm)}
-            />
-          ))}
-        </Animated.View>
-
-        <Animated.View style={[styles.below, fade]}>
-          {loaded && alarms.length === 0 && (
-            <Animated.View style={[styles.empty, pop(2)]}>
-              <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
-              <Title style={styles.emptyText}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
-            </Animated.View>
-          )}
-          {alarms.length > 0 && (
-            <Animated.View style={pop(2 + pops)}>
-              <Title style={styles.note}>
-                {!anyActive
-                  ? 'Takip kapalı. Uyanmak istediğin bileti aç.'
-                  : demo
-                    ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
-                    : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
-                {' Silmek ya da yıldızlamak için bileti sağa kaydır.'}
-              </Title>
-            </Animated.View>
-          )}
-          <Animated.View style={[styles.demo, pop(3 + pops)]}>
-            <View style={styles.flex}>
-              <Title style={styles.demoTitle}>Demo modu</Title>
-              <Title style={styles.note}>
-                {IS_EXPO_GO
-                  ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
-                  : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
-              </Title>
-            </View>
-            <Toggle
-              value={demo}
-              label="Demo modu"
-              offColor={colors.switchOffOnBg}
-              disabled={IS_EXPO_GO || !settings}
-              onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
-            />
+      <Animated.View style={[styles.flex, fits && styles.overflowing, pushed]}>
+        <ScrollView
+          ref={scroll}
+          // Liste ekrana sığıyorsa kopan parçalar kenarından kesilmeden uçar.
+          style={[styles.flex, fits && styles.overflowing]}
+          onLayout={(e) => measure({ view: e.nativeEvent.layout.height })}
+          onContentSizeChange={(_, h) => measure({ content: h })}
+          onScrollBeginDrag={() => setOpenId(null)}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+        >
+          <Animated.View style={rowsHeight}>
+            {(phase === 'wait' ? [] : rows).map(({ alarm, i }) => (
+              <Ticket
+                key={alarm.id}
+                alarm={alarm}
+                index={i}
+                distance={here ? distanceMeters(here, alarm) : null}
+                effect={effects[alarm.id]}
+                sorting={sorting}
+                entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
+                open={openId === alarm.id}
+                onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}
+                onPress={() => closing(() => onEdit(alarm))}
+                onToggle={(v) => closing(() => toggle(alarm, v))}
+                onStar={() => star(alarm)}
+                onDelete={() => remove(alarm)}
+              />
+            ))}
           </Animated.View>
-        </Animated.View>
-      </ScrollView>
+
+          <View style={styles.below}>
+            {loaded && alarms.length === 0 && (
+              <Animated.View style={[styles.empty, pop(2)]}>
+                <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
+                <Title style={styles.emptyText}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
+              </Animated.View>
+            )}
+            {alarms.length > 0 && (
+              <Animated.View style={pop(2 + pops)}>
+                <Title style={styles.note}>
+                  {!anyActive
+                    ? 'Takip kapalı. Uyanmak istediğin bileti aç.'
+                    : demo
+                      ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
+                      : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
+                  {' Silmek ya da yıldızlamak için bileti sağa kaydır.'}
+                </Title>
+              </Animated.View>
+            )}
+            <Animated.View style={[styles.demo, pop(3 + pops)]}>
+              <View style={styles.flex}>
+                <Title style={styles.demoTitle}>Demo modu</Title>
+                <Title style={styles.note}>
+                  {IS_EXPO_GO
+                    ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
+                    : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
+                </Title>
+              </View>
+              <Toggle
+                value={demo}
+                label="Demo modu"
+                offColor={colors.switchOffOnBg}
+                disabled={IS_EXPO_GO || !settings}
+                onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
+              />
+            </Animated.View>
+          </View>
+        </ScrollView>
+      </Animated.View>
 
       <Animated.View
         style={[

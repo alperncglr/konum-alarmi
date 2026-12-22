@@ -13,7 +13,7 @@ import {
 import MapView, { Circle, Marker, type LatLng } from 'react-native-maps';
 import Slider from '@react-native-community/slider';
 import * as Location from 'expo-location';
-import Animated, { type CSSAnimationKeyframes } from 'react-native-reanimated';
+import Animated, { cubicBezier, type CSSAnimationKeyframes } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { formatDistance } from '../geo';
@@ -21,7 +21,18 @@ import { newId, upsertAlarm } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission } from '../alarm';
 import { colors, fonts } from '../theme';
-import { easeIn, easeOut, springy, useSequence, useSpringNumber } from '../motion';
+import {
+  easeIn,
+  easeOut,
+  PRINT_DELAY,
+  PRINT_MS,
+  PRINT_STEPS,
+  PULL_CURVE,
+  PULL_MS,
+  springy,
+  useSequence,
+  useSpringNumber,
+} from '../motion';
 import { LiveCircle, useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
 import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
 import type { Alarm } from '../types';
@@ -30,7 +41,6 @@ const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
 const PRESETS = [50, 100, 200, 500, 1000];
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 3000;
-const PRINT_MS = 1000;
 /** Kaydırıcı metre metre akar, bilete 10 metrelik adımlar yazılır. */
 const roundRadius = (r: number) => Math.round(r / 10) * 10;
 
@@ -74,7 +84,11 @@ function Scissors({ width }: { width: number }) {
     }),
     [width],
   );
-  const blade = { animationDuration: 160, animationIterationCount: 'infinite', animationDirection: 'alternate' } as const;
+  const blade = {
+    animationDuration: 160,
+    animationIterationCount: 'infinite',
+    animationDirection: 'alternate',
+  } as const;
   return (
     <Animated.View
       pointerEvents="none"
@@ -96,8 +110,20 @@ function Scissors({ width }: { width: number }) {
           style={[StyleSheet.absoluteFill, blade, { animationName: side > 0 ? bladeUp : bladeDown }]}
         >
           <Svg width={44} height={44} viewBox="-22 -22 44 44">
-            <Path d={`M-7 ${3 * side}L20 ${-side}`} stroke={colors.ink} strokeWidth={3.5} strokeLinecap="round" />
-            <SvgCircle cx={-13} cy={8 * side} r={6} fill={colors.pink} stroke={colors.ink} strokeWidth={3.5} />
+            <Path
+              d={`M-7 ${3 * side}L20 ${-side}`}
+              stroke={colors.ink}
+              strokeWidth={3.5}
+              strokeLinecap="round"
+            />
+            <SvgCircle
+              cx={-13}
+              cy={8 * side}
+              r={6}
+              fill={colors.pink}
+              stroke={colors.ink}
+              strokeWidth={3.5}
+            />
           </Svg>
         </Animated.View>
       ))}
@@ -196,13 +222,10 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
   };
 
   /** Çemberin tamamı görünecek kadar yakınlaş. */
-  const fitCircle = useCallback(
-    (coord: LatLng, r: number) => {
-      const delta = Math.max((r * 2 * 1.8) / 111320, 0.004);
-      mapRef.current?.animateToRegion({ ...coord, latitudeDelta: delta, longitudeDelta: delta }, 500);
-    },
-    [],
-  );
+  const fitCircle = useCallback((coord: LatLng, r: number) => {
+    const delta = Math.max((r * 2 * 1.8) / 111320, 0.004);
+    mapRef.current?.animateToRegion({ ...coord, latitudeDelta: delta, longitudeDelta: delta }, 500);
+  }, []);
 
   const onSlideStart = async () => {
     if (!point) return;
@@ -327,20 +350,13 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
   };
 
   // Bilet, üstteki yarıktan yazıcıdan çıkar gibi duraklayarak iner.
-  const print = useMemo(() => {
-    const at = (k: number) => ({ transform: [{ translateY: -height * k }] });
-    return {
-      '0%': at(1),
-      '18%': at(0.78),
-      '24%': at(0.78),
-      '44%': at(0.48),
-      '50%': at(0.48),
-      '72%': at(0.16),
-      '78%': at(0.16),
-      '93%': at(-0.01),
-      '100%': at(0),
-    };
-  }, [height]);
+  const print = useMemo(
+    () =>
+      Object.fromEntries(
+        PRINT_STEPS.map(([time, k]) => [`${time * 100}%`, { transform: [{ translateY: -height * k }] }]),
+      ),
+    [height],
+  );
 
   const paperWidth = width - 32;
   const shown = phase !== 'enter' && phase !== 'leave' && phase !== 'fly';
@@ -392,14 +408,14 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
             {
               transform: [{ translateY: phase === 'leave' ? -height : 0 }],
               transitionProperty: 'transform',
-              transitionDuration: reduced ? 0 : 450,
-              transitionTimingFunction: easeIn,
+              transitionDuration: reduced ? 0 : PULL_MS,
+              transitionTimingFunction: cubicBezier(...PULL_CURVE),
             },
             !reduced &&
               phase !== 'leave' && {
                 animationName: print,
                 animationDuration: PRINT_MS,
-                animationDelay: 100,
+                animationDelay: PRINT_DELAY,
                 animationFillMode: 'backwards',
                 animationTimingFunction: 'linear',
               },
@@ -643,7 +659,14 @@ const styles = StyleSheet.create({
     borderColor: colors.ink,
     backgroundColor: colors.white,
   },
-  searchInput: { flex: 1, height: 44, paddingLeft: 14, fontFamily: fonts.regular, fontSize: 16, color: colors.ink },
+  searchInput: {
+    flex: 1,
+    height: 44,
+    paddingLeft: 14,
+    fontFamily: fonts.regular,
+    fontSize: 16,
+    color: colors.ink,
+  },
   searchButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   stub: {
     borderTopLeftRadius: 4,
