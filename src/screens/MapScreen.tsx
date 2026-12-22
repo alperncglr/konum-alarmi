@@ -1,45 +1,136 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   StyleSheet,
-  Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import MapView, { Circle, Marker, type LatLng } from 'react-native-maps';
 import Slider from '@react-native-community/slider';
 import * as Location from 'expo-location';
+import Animated, { type CSSAnimationKeyframes } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { formatDistance } from '../geo';
 import { newId, upsertAlarm } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission } from '../alarm';
+import { colors, fonts } from '../theme';
+import { easeIn, easeOut, springy, useSequence, useSpringNumber } from '../motion';
+import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
 import type { Alarm } from '../types';
 
 const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
 const PRESETS = [50, 100, 200, 500, 1000];
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 3000;
+const PRINT_MS = 1000;
 
 type Props = {
   editing: Alarm | null;
-  onDone: () => void;
+  /** Bilet kesildi, liste geri gelebilir. Bu ekran bir süre daha görünür kalır. */
+  onSaved: (alarm: Alarm) => void;
   onCancel: () => void;
+  /** Çıkış hareketi bitti, ekran kaldırılabilir. */
+  onClosed: () => void;
 };
 
-export default function MapScreen({ editing, onDone, onCancel }: Props) {
+/** Pin yukarıdan düşüp zıplar. Android işareti resme çevirip kırptığı için orada yerinde büyür. */
+const pinDrop: CSSAnimationKeyframes =
+  Platform.OS === 'android'
+    ? {
+        '0%': { transform: [{ translateY: 0 }, { scaleX: 0.1 }, { scaleY: 0.1 }] },
+        '60%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
+        '75%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 0.8 }] },
+        '100%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
+      }
+    : {
+        '0%': { transform: [{ translateY: -190 }, { scaleX: 1 }, { scaleY: 1 }] },
+        '60%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
+        '72%': { transform: [{ translateY: 0 }, { scaleX: 1.2 }, { scaleY: 0.78 }] },
+        '86%': { transform: [{ translateY: -10 }, { scaleX: 0.95 }, { scaleY: 1.06 }] },
+        '100%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
+      };
+const pop = {
+  '0%': { transform: [{ scale: 1.28 }] },
+  '100%': { transform: [{ scale: 1 }] },
+};
+const bladeUp = { '0%': { transform: [{ rotate: '0deg' }] }, '100%': { transform: [{ rotate: '-20deg' }] } };
+const bladeDown = { '0%': { transform: [{ rotate: '0deg' }] }, '100%': { transform: [{ rotate: '20deg' }] } };
+
+function Scissors({ width }: { width: number }) {
+  const slide = useMemo(
+    () => ({
+      '0%': { transform: [{ translateX: -44 }] },
+      '100%': { transform: [{ translateX: width }] },
+    }),
+    [width],
+  );
+  const blade = { animationDuration: 160, animationIterationCount: 'infinite', animationDirection: 'alternate' } as const;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: -22,
+        left: 0,
+        width: 44,
+        height: 44,
+        animationName: slide,
+        animationDuration: 650,
+        animationFillMode: 'both',
+        animationTimingFunction: 'linear',
+      }}
+    >
+      {[1, -1].map((side) => (
+        <Animated.View
+          key={side}
+          style={[StyleSheet.absoluteFill, blade, { animationName: side > 0 ? bladeUp : bladeDown }]}
+        >
+          <Svg width={44} height={44} viewBox="-22 -22 44 44">
+            <Path d={`M-7 ${3 * side}L20 ${-side}`} stroke={colors.ink} strokeWidth={3.5} strokeLinecap="round" />
+            <SvgCircle cx={-13} cy={8 * side} r={6} fill={colors.pink} stroke={colors.ink} strokeWidth={3.5} />
+          </Svg>
+        </Animated.View>
+      ))}
+    </Animated.View>
+  );
+}
+
+export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Props) {
   const mapRef = useRef<MapView>(null);
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { after, reduced } = useSequence();
+  // enter → open → cut (makas) → split (ikiye ayrılır) → fly (parçalar uçar); geri tuşunda leave
+  const [phase, setPhase] = useState<'enter' | 'open' | 'cut' | 'split' | 'fly' | 'leave'>('enter');
   const [point, setPoint] = useState<LatLng | null>(
     editing ? { latitude: editing.latitude, longitude: editing.longitude } : null,
   );
+  const [pinKey, setPinKey] = useState(0);
+  const [pinMoving, setPinMoving] = useState(true);
   const [radius, setRadius] = useState(editing?.radius ?? 200);
   const [name, setName] = useState(editing?.name ?? '');
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
+  const circle = useSpringNumber(radius, reduced);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setPhase((p) => (p === 'enter' ? 'open' : p)));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
+  // Pin hareketi bitince işaretin sürekli yeniden çizilmesini durdur (Android'de pahalı).
+  useEffect(() => {
+    const id = setTimeout(() => setPinMoving(false), pinKey === 0 ? PRINT_MS + 900 : 900);
+    return () => clearTimeout(id);
+  }, [pinKey]);
 
   // Düzenlemiyorsak haritayı kullanıcının konumuna getir.
   useEffect(() => {
@@ -51,30 +142,53 @@ export default function MapScreen({ editing, onDone, onCancel }: Props) {
         (await Location.getLastKnownPositionAsync()) ??
         (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
       mapRef.current?.animateToRegion(
-        { ...pos.coords, latitudeDelta: 0.03, longitudeDelta: 0.03 },
+        {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          latitudeDelta: 0.03,
+          longitudeDelta: 0.03,
+        },
         500,
       );
     })().catch(() => {});
   }, [editing]);
 
-  const choosePoint = (coord: LatLng) => {
+  const placePin = (coord: LatLng) => {
+    circle.restart();
     setPoint(coord);
-    if (!name) {
-      Location.reverseGeocodeAsync(coord)
-        .then(([addr]) => {
-          if (!addr) return;
-          const label = [addr.street ?? addr.name, addr.district].filter(Boolean).join(', ');
-          if (label) setName((prev) => prev || label);
-        })
-        .catch(() => {});
-    }
+    setPinMoving(true);
+    setPinKey((k) => k + 1);
   };
 
-  const onMapPress = (e: { nativeEvent: { coordinate: LatLng } }) =>
-    choosePoint(e.nativeEvent.coordinate);
+  const suggestName = (coord: LatLng) => {
+    if (name) return;
+    Location.reverseGeocodeAsync(coord)
+      .then(([addr]) => {
+        if (!addr) return;
+        const label = [addr.street ?? addr.name, addr.district].filter(Boolean).join(', ');
+        if (label) setName((prev) => prev || label);
+      })
+      .catch(() => {});
+  };
+
+  const onMapPress = (e: { nativeEvent: { coordinate: LatLng } }) => {
+    Keyboard.dismiss();
+    placePin(e.nativeEvent.coordinate);
+    suggestName(e.nativeEvent.coordinate);
+  };
+
+  /** Çemberin tamamı görünecek kadar yakınlaş. */
+  const fitCircle = useCallback(
+    (coord: LatLng, r: number) => {
+      const delta = Math.max((r * 2 * 1.8) / 111320, 0.004);
+      mapRef.current?.animateToRegion({ ...coord, latitudeDelta: delta, longitudeDelta: delta }, 500);
+    },
+    [],
+  );
 
   const search = async () => {
     if (!query.trim()) return;
+    Keyboard.dismiss();
     setSearching(true);
     try {
       const [res] = await Location.geocodeAsync(query.trim());
@@ -83,7 +197,7 @@ export default function MapScreen({ editing, onDone, onCancel }: Props) {
         return;
       }
       const coord = { latitude: res.latitude, longitude: res.longitude };
-      setPoint(coord);
+      placePin(coord);
       if (!name) setName(query.trim());
       mapRef.current?.animateToRegion({ ...coord, latitudeDelta: 0.01, longitudeDelta: 0.01 }, 500);
     } catch {
@@ -93,13 +207,26 @@ export default function MapScreen({ editing, onDone, onCancel }: Props) {
     }
   };
 
+  const cutTicket = (alarm: Alarm, done: () => void) => {
+    setPhase('cut');
+    after(620, () => setPhase('split'));
+    after(900, () => setPhase('fly'));
+    after(1200, () => onSaved(alarm));
+    after(1500, () => {
+      onClosed();
+      done();
+    });
+  };
+
   const save = async () => {
-    if (!point) return;
+    if (!point || saving) return;
+    Keyboard.dismiss();
     setSaving(true);
     try {
       const perm = await requestLocationPermissions();
       if (perm === 'no-foreground') {
         Alert.alert('Konum izni gerekli', 'Alarmın çalışması için konum iznini vermelisin.');
+        setSaving(false);
         return;
       }
       await requestNotificationPermission();
@@ -116,180 +243,378 @@ export default function MapScreen({ editing, onDone, onCancel }: Props) {
       await upsertAlarm(alarm);
       await syncTracking();
 
-      if (perm === 'no-background') {
+      cutTicket(alarm, () => {
+        if (perm !== 'no-background') return;
         Alert.alert(
           'Arka plan izni yok',
           Platform.OS === 'android'
             ? 'Alarm kaydedildi ama telefon kilitliyken çalışması için Ayarlar > Konum izni > "Her zaman izin ver" seçmelisin.'
             : 'Alarm kaydedildi ama telefon kilitliyken çalışması için Ayarlar > Konum > "Her Zaman" seçmelisin.',
         );
-      }
-      onDone();
+      });
     } catch (e) {
       Alert.alert('Kaydedilemedi', String(e));
-    } finally {
       setSaving(false);
     }
   };
 
+  const cancel = () => {
+    if (saving || phase === 'leave') return;
+    Keyboard.dismiss();
+    setPhase('leave');
+    onCancel();
+    after(480, onClosed);
+  };
+
+  // Bilet, üstteki yarıktan yazıcıdan çıkar gibi duraklayarak iner.
+  const print = useMemo(() => {
+    const at = (k: number) => ({ transform: [{ translateY: -height * k }] });
+    return {
+      '0%': at(1),
+      '18%': at(0.78),
+      '24%': at(0.78),
+      '44%': at(0.48),
+      '50%': at(0.48),
+      '72%': at(0.16),
+      '78%': at(0.16),
+      '93%': at(-0.01),
+      '100%': at(0),
+    };
+  }, [height]);
+
+  const paperWidth = width - 32;
+  const shown = phase !== 'enter' && phase !== 'leave' && phase !== 'fly';
+  const apart = phase === 'split' || phase === 'fly';
+  const pieceMotion = {
+    transitionProperty: 'transform',
+    transitionDuration: reduced ? 0 : phase === 'fly' ? 500 : 280,
+    transitionTimingFunction: phase === 'fly' ? easeIn : springy,
+  } as const;
+
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View
+      style={[StyleSheet.absoluteFill, { paddingTop: insets.top }]}
+      pointerEvents={phase === 'open' ? 'auto' : 'none'}
+      accessibilityViewIsModal
     >
-      <MapView
-        ref={mapRef}
-        style={styles.flex}
-        initialRegion={{
-          ...(point ?? ISTANBUL),
-          latitudeDelta: point ? 0.01 : 0.2,
-          longitudeDelta: point ? 0.01 : 0.2,
-        }}
-        showsUserLocation
-        showsMyLocationButton
-        onPress={onMapPress}
-        onLongPress={onMapPress}
+      <Animated.View
+        style={[
+          styles.header,
+          {
+            opacity: shown ? 1 : 0,
+            transform: [{ translateX: shown ? 0 : 40 }],
+            transitionProperty: ['opacity', 'transform'],
+            transitionDuration: reduced ? 0 : shown ? 400 : 160,
+            transitionDelay: shown && !reduced ? 150 : 0,
+            transitionTimingFunction: easeOut,
+          },
+        ]}
       >
-        {point && (
-          <>
-            <Marker
-              coordinate={point}
-              draggable
-              onDragEnd={(e) => choosePoint(e.nativeEvent.coordinate)}
-              pinColor="#2563EB"
-            />
-            <Circle
-              center={point}
-              radius={radius}
-              strokeColor="rgba(37,99,235,0.9)"
-              fillColor="rgba(37,99,235,0.18)"
-              strokeWidth={2}
-            />
-          </>
-        )}
-      </MapView>
+        <Button onPress={cancel} accessibilityLabel="Geri" faceStyle={styles.back}>
+          <Icon name="back" color={colors.white} />
+        </Button>
+        <Title style={styles.title} accessibilityRole="header">
+          {editing ? 'Bileti değiştir' : 'Yeni bilet'}
+        </Title>
+      </Animated.View>
 
-      <View style={styles.searchBar}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Adres ara (ör. Kadıköy İskelesi)"
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={search}
-          returnKeyType="search"
-        />
-        {searching && <ActivityIndicator style={{ marginLeft: 8 }} />}
-      </View>
-
-      <View style={styles.panel}>
-        {!point ? (
-          <Text style={styles.hint}>Haritada uyanmak istediğin noktaya dokun.</Text>
-        ) : (
-          <>
-            <TextInput
-              style={styles.nameInput}
-              placeholder="Alarm adı (ör. Ev)"
-              value={name}
-              onChangeText={setName}
-            />
-            <View style={styles.row}>
-              <Text style={styles.label}>Yarıçap</Text>
-              <Text style={styles.radiusValue}>{formatDistance(radius)}</Text>
-            </View>
-            <Slider
-              minimumValue={MIN_RADIUS}
-              maximumValue={MAX_RADIUS}
-              step={10}
-              value={radius}
-              onValueChange={setRadius}
-              minimumTrackTintColor="#2563EB"
-            />
-            <View style={styles.presets}>
-              {PRESETS.map((p) => (
-                <Pressable
-                  key={p}
-                  onPress={() => setRadius(p)}
-                  style={[styles.chip, Math.round(radius) === p && styles.chipActive]}
-                >
-                  <Text style={[styles.chipText, Math.round(radius) === p && styles.chipTextActive]}>
-                    {formatDistance(p)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </>
-        )}
-        <View style={styles.row}>
-          <Pressable style={[styles.button, styles.secondary]} onPress={onCancel}>
-            <Text style={styles.secondaryText}>Vazgeç</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.button, styles.primary, (!point || saving) && styles.disabled]}
-            disabled={!point || saving}
-            onPress={save}
+      <KeyboardAvoidingView
+        style={styles.window}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={insets.top + 54}
+      >
+        <Animated.View
+          style={[
+            styles.paper,
+            { marginBottom: Math.max(insets.bottom, 12) + 4 },
+            {
+              transform: [{ translateY: phase === 'leave' ? -height : 0 }],
+              transitionProperty: 'transform',
+              transitionDuration: reduced ? 0 : 450,
+              transitionTimingFunction: easeIn,
+            },
+            !reduced &&
+              phase !== 'leave' && {
+                animationName: print,
+                animationDuration: PRINT_MS,
+                animationDelay: 100,
+                animationFillMode: 'backwards',
+                animationTimingFunction: 'linear',
+              },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.mapPiece,
+              pieceMotion,
+              {
+                transform: [
+                  { translateY: phase === 'fly' ? -height : apart ? -12 : 0 },
+                  { rotate: phase === 'fly' ? '-10deg' : apart ? '-1.5deg' : '0deg' },
+                ],
+              },
+            ]}
           >
-            <Text style={styles.primaryText}>{saving ? 'Kaydediliyor…' : 'Alarmı kur'}</Text>
-          </Pressable>
-        </View>
-      </View>
-    </KeyboardAvoidingView>
+            <MapView
+              ref={mapRef}
+              style={styles.flex}
+              initialRegion={{
+                ...(point ?? ISTANBUL),
+                latitudeDelta: point ? 0.01 : 0.2,
+                longitudeDelta: point ? 0.01 : 0.2,
+              }}
+              showsUserLocation
+              showsMyLocationButton={false}
+              onPress={onMapPress}
+              onLongPress={onMapPress}
+            >
+              {point && (
+                <Circle
+                  center={point}
+                  radius={circle.value}
+                  strokeColor={colors.ink}
+                  fillColor={colors.pinFill}
+                  strokeWidth={2.5}
+                />
+              )}
+              {point && (
+                <Marker
+                  key={pinKey}
+                  coordinate={point}
+                  draggable
+                  anchor={{ x: 0.5, y: 1 }}
+                  centerOffset={{ x: 0, y: -PIN_HEIGHT / 2 }}
+                  tracksViewChanges={pinMoving}
+                  onDragEnd={(e) => {
+                    setPoint(e.nativeEvent.coordinate);
+                    suggestName(e.nativeEvent.coordinate);
+                  }}
+                >
+                  <Animated.View
+                    style={[
+                      styles.pin,
+                      !reduced && {
+                        animationName: pinDrop,
+                        animationDuration: 600,
+                        animationDelay: pinKey === 0 ? PRINT_MS - 100 : 0,
+                        animationFillMode: 'backwards',
+                        animationTimingFunction: easeOut,
+                      },
+                    ]}
+                  >
+                    <Pin />
+                  </Animated.View>
+                </Marker>
+              )}
+            </MapView>
+            <View style={styles.searchBar}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Nereye? (ör. Kadıköy İskelesi)"
+                placeholderTextColor="#444B5E"
+                accessibilityLabel="Adres ara"
+                value={query}
+                onChangeText={setQuery}
+                onSubmitEditing={search}
+                returnKeyType="search"
+              />
+              {searching ? (
+                <ActivityIndicator color={colors.ink} style={styles.searchButton} />
+              ) : (
+                <Button onPress={search} accessibilityLabel="Ara" faceStyle={styles.searchButton}>
+                  <Icon name="search" />
+                </Button>
+              )}
+            </View>
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.stub,
+              pieceMotion,
+              {
+                transform: [
+                  { translateY: phase === 'fly' ? height * 0.6 : apart ? 8 : 0 },
+                  { rotate: phase === 'fly' ? '14deg' : apart ? '2deg' : '0deg' },
+                ],
+              },
+            ]}
+          >
+            <View style={styles.perforation}>
+              <Perforation length={paperWidth} />
+            </View>
+            {!point ? (
+              <View style={styles.hint}>
+                <Title style={styles.hintTitle}>Nerede uyanacaksın?</Title>
+                <Mono style={styles.label}>Haritada bir yere dokun ya da adres ara.</Mono>
+              </View>
+            ) : (
+              <>
+                <View>
+                  <Mono style={styles.label}>Varış</Mono>
+                  <TextInput
+                    style={styles.nameInput}
+                    placeholder="Alarm adı (ör. Ev)"
+                    placeholderTextColor="#6B5A1E"
+                    accessibilityLabel="Alarm adı"
+                    value={name}
+                    onChangeText={setName}
+                    returnKeyType="done"
+                    maxFontSizeMultiplier={1.25}
+                  />
+                </View>
+                <View style={styles.row}>
+                  <Mono style={styles.label}>Ne kadar kala?</Mono>
+                  <Animated.View
+                    key={PRESETS.includes(Math.round(radius)) ? radius : 'slider'}
+                    style={
+                      !reduced && {
+                        transformOrigin: 'right center',
+                        animationName: pop,
+                        animationDuration: 350,
+                        animationTimingFunction: springy,
+                      }
+                    }
+                  >
+                    <Title style={styles.radiusValue}>{formatDistance(radius)}</Title>
+                  </Animated.View>
+                </View>
+                <Slider
+                  style={styles.slider}
+                  accessibilityLabel="Ne kadar kala çalsın"
+                  minimumValue={MIN_RADIUS}
+                  maximumValue={MAX_RADIUS}
+                  step={10}
+                  value={radius}
+                  onValueChange={setRadius}
+                  onSlidingComplete={(r) => fitCircle(point, r)}
+                  minimumTrackTintColor={colors.ink}
+                  maximumTrackTintColor={colors.ticketTrack}
+                  thumbTintColor={colors.pin}
+                />
+                <View style={styles.presets}>
+                  {PRESETS.map((p) => {
+                    const selected = Math.round(radius) === p;
+                    return (
+                      <Button
+                        key={p}
+                        style={styles.flex}
+                        faceStyle={[styles.chip, selected && styles.chipActive]}
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setRadius(p);
+                          fitCircle(point, p);
+                        }}
+                      >
+                        <Title style={[styles.chipText, selected && styles.chipTextActive]}>
+                          {formatDistance(p)}
+                        </Title>
+                      </Button>
+                    );
+                  })}
+                </View>
+                <Button disabled={saving && phase === 'open'} onPress={save} faceStyle={styles.save}>
+                  <Title style={styles.saveText}>
+                    {saving && phase === 'open' ? 'Kaydediliyor…' : 'Bileti kes'}
+                  </Title>
+                </Button>
+              </>
+            )}
+            {phase === 'cut' && !reduced && <Scissors width={paperWidth} />}
+          </Animated.View>
+        </Animated.View>
+      </KeyboardAvoidingView>
+
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.slot,
+          {
+            top: insets.top + 50,
+            transform: [{ scaleX: shown ? 1 : 0.001 }],
+            transitionProperty: 'transform',
+            transitionDuration: reduced ? 0 : 350,
+            transitionTimingFunction: easeOut,
+          },
+        ]}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  header: { height: 54, flexDirection: 'row', alignItems: 'center', paddingLeft: 4 },
+  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { fontFamily: fonts.black, fontSize: 24, color: colors.white },
+  slot: { position: 'absolute', left: 8, right: 8, height: 9, borderRadius: 5, backgroundColor: colors.slot },
+  window: { flex: 1, overflow: 'hidden' },
+  paper: { flex: 1, marginHorizontal: 16, marginTop: 1 },
+  mapPiece: {
+    flex: 1,
+    minHeight: 120,
+    overflow: 'hidden',
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+    backgroundColor: '#FFF6D9',
+  },
+  pin: { width: PIN_WIDTH, height: PIN_HEIGHT, transformOrigin: 'center bottom' },
   searchBar: {
     position: 'absolute',
-    top: 12,
+    top: 14,
     left: 12,
     right: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.white,
   },
-  searchInput: { flex: 1, height: 44, fontSize: 16 },
-  panel: {
-    backgroundColor: 'white',
-    padding: 16,
-    paddingBottom: 28,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+  searchInput: { flex: 1, height: 44, paddingLeft: 14, fontFamily: fonts.regular, fontSize: 16, color: colors.ink },
+  searchButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  stub: {
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    backgroundColor: colors.ticket,
+    padding: 18,
     gap: 10,
   },
-  hint: { fontSize: 16, color: '#475569', textAlign: 'center', paddingVertical: 8 },
+  perforation: { position: 'absolute', top: -1, left: 0 },
+  hint: { gap: 6, paddingVertical: 14 },
+  hintTitle: { fontFamily: fonts.black, fontSize: 26, letterSpacing: -0.5 },
+  label: { fontSize: 14 },
   nameInput: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
     height: 44,
-    fontSize: 16,
+    padding: 0,
+    fontFamily: fonts.black,
+    fontSize: 28,
+    letterSpacing: -0.6,
+    color: colors.ink,
   },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
-  label: { fontSize: 15, color: '#334155' },
-  radiusValue: { fontSize: 18, fontWeight: '700', color: '#2563EB' },
-  presets: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  radiusValue: { fontFamily: fonts.black, fontSize: 30, lineHeight: 36 },
+  slider: { height: 40, marginHorizontal: Platform.OS === 'android' ? -12 : 0 },
+  presets: { flexDirection: 'row', gap: 6 },
   chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    height: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.ticketLight,
   },
-  chipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
-  chipText: { color: '#334155' },
-  chipTextActive: { color: 'white', fontWeight: '600' },
-  button: { flex: 1, height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  primary: { backgroundColor: '#2563EB' },
-  primaryText: { color: 'white', fontSize: 16, fontWeight: '700' },
-  secondary: { backgroundColor: '#F1F5F9' },
-  secondaryText: { color: '#334155', fontSize: 16, fontWeight: '600' },
-  disabled: { opacity: 0.5 },
+  chipActive: { backgroundColor: colors.ink },
+  chipText: { fontSize: 15 },
+  chipTextActive: { color: colors.ticket },
+  save: {
+    height: 58,
+    marginTop: 4,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.ink,
+  },
+  saveText: { fontSize: 19, color: colors.white },
 });

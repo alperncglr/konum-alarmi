@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Keyboard, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useFonts } from 'expo-font';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
-import AlarmListScreen from './src/screens/AlarmListScreen';
+import { BricolageGrotesque_500Medium } from '@expo-google-fonts/bricolage-grotesque/500Medium';
+import { BricolageGrotesque_700Bold } from '@expo-google-fonts/bricolage-grotesque/700Bold';
+import { BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque/800ExtraBold';
+import { DMMono_400Regular } from '@expo-google-fonts/dm-mono/400Regular';
+import AlarmListScreen, { type ListEvent } from './src/screens/AlarmListScreen';
 import MapScreen from './src/screens/MapScreen';
 import RingingScreen from './src/screens/RingingScreen';
 import DemoWatcher from './src/DemoWatcher';
@@ -11,18 +16,34 @@ import { setupNotifications } from './src/alarm';
 import { getRinging, loadAlarms } from './src/storage';
 import { getSettings, saveSettings, type Settings } from './src/settings';
 import { syncTracking } from './src/tracking';
+import { colors } from './src/theme';
 import type { Alarm, RingingState } from './src/types';
 
-type Screen = { name: 'list' } | { name: 'map'; editing: Alarm | null };
-
+/**
+ * Liste hep altta durur; harita ve alarm ekranı üstüne gelir. Böylece ekranlar geçiş sırasında
+ * aynı anda görünebilir.
+ */
 export default function App() {
-  const [screen, setScreen] = useState<Screen>({ name: 'list' });
+  const [fontsLoaded, fontError] = useFonts({
+    BricolageGrotesque_500Medium,
+    BricolageGrotesque_700Bold,
+    BricolageGrotesque_800ExtraBold,
+    DMMono_400Regular,
+  });
+  const [map, setMap] = useState<{ editing: Alarm | null } | null>(null);
+  const [listAway, setListAway] = useState(false);
+  const [event, setEvent] = useState<ListEvent | null>(null);
   const [ringing, setRingingState] = useState<RingingState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [hasActive, setHasActive] = useState(false);
+  /** Durdurulan alarm: kapanış hareketi sürerken gelen eski kayıt ekranı yeniden açmasın. */
+  const dismissedAt = useRef(0);
 
   const checkRinging = useCallback(async () => {
-    setRingingState(await getRinging());
+    const next = await getRinging();
+    if (next && next.startedAt !== dismissedAt.current) {
+      setRingingState((prev) => (prev?.startedAt === next.startedAt ? prev : next));
+    }
     setHasActive((await loadAlarms()).some((a) => a.active));
   }, []);
 
@@ -43,43 +64,69 @@ export default function App() {
     };
   }, [checkRinging]);
 
+  useEffect(() => {
+    if (ringing) Keyboard.dismiss();
+  }, [ringing]);
+
   const changeSettings = async (next: Settings) => {
     setSettings(next);
     await saveSettings(next);
     await syncTracking().catch(() => {});
   };
 
+  const openMap = (editing: Alarm | null) => {
+    if (map) return;
+    setMap({ editing });
+    setListAway(true);
+  };
+
+  // Alarm çalıyorsa yazı tipini bekleme: durdurma tuşu her durumda hemen görünmeli.
+  if (!fontsLoaded && !fontError && !ringing) return <View style={styles.root} />;
+
   return (
     <SafeAreaProvider>
-      <SafeAreaView
-        style={[styles.root, ringing && styles.ringingBg]}
-        edges={screen.name === 'map' && !ringing ? ['top'] : ['top', 'bottom']}
-      >
-        <StatusBar style={ringing ? 'light' : 'dark'} />
+      <View style={styles.root}>
+        <StatusBar style="light" />
         {settings?.demoMode && hasActive && !ringing && <DemoWatcher onCheck={checkRinging} />}
-        {ringing ? (
-          <RingingScreen ringing={ringing} onDismissed={() => setRingingState(null)} />
-        ) : screen.name === 'map' ? (
+        <AlarmListScreen
+          settings={settings}
+          onChangeSettings={changeSettings}
+          away={listAway}
+          event={event}
+          onNew={() => openMap(null)}
+          onEdit={openMap}
+          onTestRing={checkRinging}
+        />
+        {map && (
           <MapScreen
-            editing={screen.editing}
-            onDone={() => setScreen({ name: 'list' })}
-            onCancel={() => setScreen({ name: 'list' })}
-          />
-        ) : (
-          <AlarmListScreen
-            settings={settings}
-            onChangeSettings={changeSettings}
-            onNew={() => setScreen({ name: 'map', editing: null })}
-            onEdit={(alarm) => setScreen({ name: 'map', editing: alarm })}
-            onTestRing={checkRinging}
+            editing={map.editing}
+            onSaved={(alarm) => {
+              setListAway(false);
+              setEvent({ id: alarm.id, type: map.editing ? 'edited' : 'created', at: Date.now() });
+              checkRinging();
+            }}
+            onCancel={() => setListAway(false)}
+            onClosed={() => setMap(null)}
           />
         )}
-      </SafeAreaView>
+        {ringing && (
+          <RingingScreen
+            key={ringing.startedAt}
+            ringing={ringing}
+            onClosing={() => {
+              dismissedAt.current = ringing.startedAt;
+            }}
+            onClosed={() => {
+              setRingingState(null);
+              setEvent({ id: ringing.alarmId, type: 'rang', at: Date.now() });
+            }}
+          />
+        )}
+      </View>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F8FAFC' },
-  ringingBg: { backgroundColor: '#DC2626' },
+  root: { flex: 1, backgroundColor: colors.bg },
 });

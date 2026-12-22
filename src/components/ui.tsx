@@ -1,0 +1,189 @@
+import { useState, type ReactNode } from 'react';
+import {
+  Pressable,
+  Text,
+  View,
+  type PressableProps,
+  type StyleProp,
+  type TextProps,
+  type ViewStyle,
+} from 'react-native';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { colors, fonts } from '../theme';
+import { springy } from '../motion';
+
+/** Bilet yazıları sabit yükseklikte olduğu için büyütme sınırlı tutulur. */
+const MAX_FONT_SCALE = 1.25;
+
+export function Title({ style, ...props }: TextProps) {
+  return (
+    <Text
+      maxFontSizeMultiplier={MAX_FONT_SCALE}
+      {...props}
+      style={[{ fontFamily: fonts.bold, color: colors.ink }, style]}
+    />
+  );
+}
+
+export function Mono({ style, ...props }: TextProps) {
+  return (
+    <Text
+      maxFontSizeMultiplier={MAX_FONT_SCALE}
+      {...props}
+      style={[{ fontFamily: fonts.mono, fontSize: 13, color: colors.ink }, style]}
+    />
+  );
+}
+
+type ButtonProps = Omit<PressableProps, 'style' | 'children'> & {
+  /** Dokunma alanının yerleşimi (flex vb.). */
+  style?: StyleProp<ViewStyle>;
+  /** Basınca içeri çöken yüzey. */
+  faceStyle?: StyleProp<ViewStyle>;
+  children: ReactNode;
+};
+
+/** Basınca içeri çöken, bırakınca yaylanan tuş. */
+export function Button({ style, faceStyle, children, disabled, ...props }: ButtonProps) {
+  const [pressed, setPressed] = useState(false);
+  const reduced = useReducedMotion();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      {...props}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      style={style}
+    >
+      <Animated.View
+        style={[
+          faceStyle,
+          {
+            opacity: disabled ? 0.5 : 1,
+            transform: [{ scale: pressed ? 0.93 : 1 }, { translateY: pressed ? 3 : 0 }],
+            transitionProperty: 'transform',
+            transitionDuration: reduced ? 0 : pressed ? 60 : 400,
+            transitionTimingFunction: springy,
+          },
+        ]}
+      >
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+type ToggleProps = {
+  value: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  offColor?: string;
+  disabled?: boolean;
+};
+
+export function Toggle({ value, onChange, label, offColor = colors.switchOff, disabled }: ToggleProps) {
+  const reduced = useReducedMotion();
+  return (
+    <Button
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+      accessibilityLabel={label}
+      disabled={disabled}
+      hitSlop={8}
+      onPress={() => onChange(!value)}
+    >
+      <Animated.View
+        style={{
+          width: 52,
+          height: 32,
+          padding: 3,
+          borderRadius: 16,
+          backgroundColor: value ? colors.ink : offColor,
+          transitionProperty: 'backgroundColor',
+          transitionDuration: reduced ? 0 : 300,
+        }}
+      >
+        <Animated.View
+          style={{
+            width: 26,
+            height: 26,
+            borderRadius: 13,
+            backgroundColor: colors.white,
+            transform: [{ translateX: value ? 20 : 0 }],
+            transitionProperty: 'transform',
+            transitionDuration: reduced ? 0 : 350,
+            transitionTimingFunction: springy,
+          }}
+        />
+      </Animated.View>
+    </Button>
+  );
+}
+
+/** Kesik çizgi. iOS tek kenarda "dashed" çizemediği için SVG kullanılır. */
+export function Perforation({ length, vertical }: { length: number; vertical?: boolean }) {
+  return (
+    <Svg width={vertical ? 2 : length} height={vertical ? length : 2} pointerEvents="none">
+      <Line
+        x1={vertical ? 1 : 0}
+        y1={vertical ? 0 : 1}
+        x2={vertical ? 1 : length}
+        y2={vertical ? length : 1}
+        stroke={colors.ink}
+        strokeWidth={2}
+        strokeDasharray="6 4"
+      />
+    </Svg>
+  );
+}
+
+const ICONS = {
+  bell: 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
+  plus: 'M12 5v14M5 12h14',
+  back: 'M15 5l-7 7 7 7',
+  search: 'M16.5 16.5 21 21M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z',
+} as const;
+
+export function Icon({
+  name,
+  size = 22,
+  color = colors.ink,
+}: {
+  name: keyof typeof ICONS;
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
+      <Path
+        d={ICONS[name]}
+        fill="none"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export const PIN_WIDTH = 44;
+export const PIN_HEIGHT = 56;
+
+export function Pin() {
+  return (
+    <View pointerEvents="none">
+      <Svg width={PIN_WIDTH} height={PIN_HEIGHT} viewBox="0 0 44 56">
+        <Path
+          d="M22 54S3 36 3 21a19 19 0 0 1 38 0c0 15-19 33-19 33z"
+          fill={colors.pin}
+          stroke={colors.ink}
+          strokeWidth={2.5}
+        />
+        <Circle cx={22} cy={21} r={6.5} fill={colors.white} stroke={colors.ink} strokeWidth={2.5} />
+      </Svg>
+    </View>
+  );
+}

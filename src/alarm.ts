@@ -84,7 +84,7 @@ export function stopAlarmSound(): void {
 export async function triggerAlarm(alarm: Alarm): Promise<void> {
   const already = await getRinging();
   if (already) return;
-  await setRinging({ alarmId: alarm.id, alarmName: alarm.name, startedAt: Date.now() });
+  await setRinging({ alarmId: alarm.id, alarmName: alarm.name, radius: alarm.radius, startedAt: Date.now() });
 
   // Önce bildirimler: uygulama askıya alınsa bile ses ve titreşim gelir.
   for (let i = 0; i < REPEAT_COUNT; i++) {

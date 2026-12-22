@@ -17,5 +17,6 @@ export function distanceMeters(
 
 export function formatDistance(m: number): string {
   if (m < 1000) return `${Math.round(m)} m`;
-  return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
+  const km = (m / 1000).toFixed(m < 10000 ? 1 : 0).replace(/\.0$/, '');
+  return `${km.replace('.', ',')} km`;
 }

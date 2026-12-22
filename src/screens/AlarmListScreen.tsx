@@ -1,26 +1,50 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 import * as Location from 'expo-location';
-import { distanceMeters, formatDistance } from '../geo';
+import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { distanceMeters } from '../geo';
 import { deleteAlarm, loadAlarms, saveAlarms } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { triggerAlarm } from '../alarm';
 import { IS_EXPO_GO, type Settings } from '../settings';
+import { colors, fonts } from '../theme';
+import { easeOut, springy, useSequence } from '../motion';
+import { Button, Icon, Title, Toggle } from '../components/ui';
+import Ticket, { TICKET_GAP, type TicketEffect } from '../components/Ticket';
 import type { Alarm } from '../types';
+
+/** Başka bir ekrandan dönüldüğünde listede oynatılacak hareket. */
+export type ListEvent = { id: string; type: 'created' | 'edited' | 'rang'; at: number };
 
 type Props = {
   settings: Settings | null;
   onChangeSettings: (s: Settings) => void;
+  /** Harita ekranı üstteyken biletler dışarı kayar. */
+  away: boolean;
+  event: ListEvent | null;
   onNew: () => void;
   onEdit: (alarm: Alarm) => void;
   onTestRing: () => void;
 };
 
-export default function AlarmListScreen({ settings, onChangeSettings, onNew, onEdit, onTestRing }: Props) {
+export default function AlarmListScreen(props: Props) {
+  const { settings, onChangeSettings, away, event, onNew, onEdit, onTestRing } = props;
+  const insets = useSafeAreaInsets();
+  const { after, reduced } = useSequence();
+  const scroll = useRef<ScrollViewInstance>(null);
   const [alarms, setAlarms] = useState<Alarm[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [here, setHere] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [effects, setEffects] = useState<Record<string, TicketEffect>>({});
+  const [removing, setRemoving] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => setAlarms(await loadAlarms()), []);
+  const refresh = useCallback(async () => {
+    const next = await loadAlarms();
+    setAlarms(next);
+    setLoaded(true);
+    return next;
+  }, []);
 
   useEffect(() => {
     refresh();
@@ -28,19 +52,49 @@ export default function AlarmListScreen({ settings, onChangeSettings, onNew, onE
     return () => clearInterval(id);
   }, [refresh]);
 
+  const play = useCallback(
+    (next: Record<string, TicketEffect>, ms: number) => {
+      setEffects(next);
+      after(ms, () => setEffects((current) => (current === next ? {} : current)));
+    },
+    [after],
+  );
+
+  useEffect(() => {
+    if (!event) return;
+    refresh().then((list) => {
+      if (event.type === 'rang') {
+        play({ [event.id]: 'off' }, 500);
+        return;
+      }
+      const next: Record<string, TicketEffect> = { [event.id]: 'new' };
+      if (event.type === 'created') {
+        scroll.current?.scrollTo({ y: 0, animated: false });
+        for (const a of list) if (a.id !== event.id) next[a.id] = 'shift';
+      }
+      play(next, 1100);
+    });
+  }, [event, refresh, play]);
+
   // Ön plandayken mesafeyi canlı göster.
   useEffect(() => {
     let sub: Location.LocationSubscription | null = null;
+    let cancelled = false;
     (async () => {
       const { granted } = await Location.getForegroundPermissionsAsync();
-      if (!granted) return;
+      if (!granted || cancelled) return;
       sub = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.Balanced, distanceInterval: 10 },
         (loc) => setHere(loc.coords),
       );
+      if (cancelled) sub.remove();
     })().catch(() => {});
-    return () => sub?.remove();
-  }, []);
+    return () => {
+      cancelled = true;
+      sub?.remove();
+    };
+    // İlk alarm kurulurken izin verilmiş olabilir: haritadan dönünce yeniden dene.
+  }, [away]);
 
   const toggle = async (alarm: Alarm, active: boolean) => {
     if (active) {
@@ -52,6 +106,7 @@ export default function AlarmListScreen({ settings, onChangeSettings, onNew, onE
     }
     const next = alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a));
     setAlarms(next);
+    play({ [alarm.id]: active ? 'on' : 'off' }, 500);
     await saveAlarms(next);
     await syncTracking();
   };
@@ -62,9 +117,13 @@ export default function AlarmListScreen({ settings, onChangeSettings, onNew, onE
       {
         text: 'Sil',
         style: 'destructive',
-        onPress: async () => {
-          setAlarms(await deleteAlarm(alarm.id));
-          await syncTracking();
+        onPress: () => {
+          setRemoving(alarm.id);
+          after(450, async () => {
+            setAlarms(await deleteAlarm(alarm.id));
+            setRemoving(null);
+            await syncTracking();
+          });
         },
       },
     ]);
@@ -85,120 +144,142 @@ export default function AlarmListScreen({ settings, onChangeSettings, onNew, onE
 
   const anyActive = alarms.some((a) => a.active);
   const demo = settings?.demoMode ?? false;
+  const fade = {
+    opacity: away ? 0 : 1,
+    transitionProperty: ['opacity', 'transform'],
+    transitionDuration: reduced ? 0 : 300,
+    transitionDelay: away || reduced ? 0 : 180,
+    transitionTimingFunction: easeOut,
+  } as const;
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Konum Alarmı</Text>
-        <Text style={styles.subtitle}>
-          {!anyActive
-            ? 'Bir hedef seç, yaklaşınca seni uyandırayım.'
-            : demo
-              ? 'Takip açık. Demo modunda: uygulamayı açık bırak, ekran kapanmaz.'
-              : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
-        </Text>
-      </View>
+    <View
+      style={[styles.container, { paddingTop: insets.top }]}
+      pointerEvents={away ? 'none' : 'auto'}
+      accessibilityElementsHidden={away}
+      importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}
+    >
+      <Animated.View style={[styles.header, fade, { transform: [{ translateY: away ? -30 : 0 }] }]}>
+        <Title style={styles.title} accessibilityRole="header">
+          Biletlerim
+        </Title>
+        <Button onPress={testRing} faceStyle={styles.test} hitSlop={6}>
+          <Icon name="bell" size={18} color={colors.white} />
+          <Title style={styles.testText}>Alarmı dene</Title>
+        </Button>
+      </Animated.View>
 
-      <View style={styles.settingRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.settingTitle}>Demo modu</Text>
-          <Text style={styles.settingSub}>
-            {IS_EXPO_GO
-              ? 'Expo Go arka plan konumunu desteklemiyor, bu yüzden hep açık. Alarm sadece uygulama ekranı açıkken çalışır.'
-              : 'Alarm sadece uygulama ekranı açıkken çalışır, arka plan izni istenmez.'}
-          </Text>
-        </View>
-        <Switch
-          value={demo}
-          disabled={IS_EXPO_GO || !settings}
-          onValueChange={(v) => {
-            if (settings) onChangeSettings({ ...settings, demoMode: v });
-          }}
-        />
-      </View>
+      <ScrollView
+        ref={scroll}
+        style={styles.flex}
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+      >
+        {alarms.map((alarm, i) => (
+          <Ticket
+            key={alarm.id}
+            alarm={alarm}
+            index={i}
+            distance={here ? distanceMeters(here, alarm) : null}
+            away={away}
+            removing={removing === alarm.id}
+            effect={effects[alarm.id]}
+            onPress={() => onEdit(alarm)}
+            onLongPress={() => remove(alarm)}
+            onToggle={(v) => toggle(alarm, v)}
+          />
+        ))}
 
-      <FlatList
-        data={alarms}
-        keyExtractor={(a) => a.id}
-        contentContainerStyle={{ padding: 16, gap: 12, flexGrow: 1 }}
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyText}>Henüz alarm yok.</Text>
-            <Text style={styles.emptySub}>Aşağıdaki butonla haritadan bir hedef seç.</Text>
+        <Animated.View style={[styles.below, fade]}>
+          {loaded && alarms.length === 0 && (
+            <View style={styles.empty}>
+              <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
+              <Title style={styles.note}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
+            </View>
+          )}
+          {alarms.length > 0 && (
+            <Title style={styles.note}>
+              {!anyActive
+                ? 'Takip kapalı. Uyanmak istediğin bileti aç.'
+                : demo
+                  ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
+                  : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
+              {' Silmek için bilete basılı tut.'}
+            </Title>
+          )}
+          <View style={styles.demo}>
+            <View style={styles.flex}>
+              <Title style={styles.demoTitle}>Demo modu</Title>
+              <Title style={styles.note}>
+                {IS_EXPO_GO
+                  ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
+                  : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
+              </Title>
+            </View>
+            <Toggle
+              value={demo}
+              label="Demo modu"
+              offColor={colors.switchOffOnBg}
+              disabled={IS_EXPO_GO || !settings}
+              onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
+            />
           </View>
-        }
-        renderItem={({ item }) => {
-          const dist = here ? distanceMeters(here, item) : null;
-          return (
-            <Pressable style={styles.card} onPress={() => onEdit(item)} onLongPress={() => remove(item)}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                <Text style={styles.cardSub}>
-                  Yarıçap {formatDistance(item.radius)}
-                  {dist !== null ? ` · ${formatDistance(dist)} uzakta` : ''}
-                </Text>
-                <Text style={styles.cardHint}>Düzenlemek için dokun, silmek için basılı tut</Text>
-              </View>
-              <Switch value={item.active} onValueChange={(v) => toggle(item, v)} />
-            </Pressable>
-          );
-        }}
-      />
+        </Animated.View>
+      </ScrollView>
 
-      <View style={styles.footer}>
-        <Pressable style={[styles.button, styles.secondary]} onPress={testRing}>
-          <Text style={styles.secondaryText}>Sesi dene</Text>
-        </Pressable>
-        <Pressable style={[styles.button, styles.primary]} onPress={onNew}>
-          <Text style={styles.primaryText}>+ Yeni alarm</Text>
-        </Pressable>
-      </View>
+      <Animated.View
+        style={[
+          styles.footer,
+          {
+            paddingBottom: Math.max(insets.bottom, 16) + 8,
+            transform: [{ translateY: away ? 160 : 0 }],
+            transitionProperty: 'transform',
+            transitionDuration: reduced ? 0 : 500,
+            transitionTimingFunction: springy,
+          },
+        ]}
+      >
+        <Button onPress={onNew} faceStyle={styles.newButton}>
+          <Icon name="plus" />
+          <Title style={styles.newText}>Yeni bilet kes</Title>
+        </Button>
+      </Animated.View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
-  title: { fontSize: 28, fontWeight: '800', color: '#0F172A' },
-  subtitle: { fontSize: 15, color: '#475569', marginTop: 4 },
-  settingRow: {
+  flex: { flex: 1 },
+  container: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginHorizontal: 16,
-    marginTop: 12,
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: '#FEF3C7',
+    justifyContent: 'space-between',
+    paddingLeft: 16,
+    // Expo Go'nun sağ üstteki dişli düğmesiyle çakışmasın.
+    paddingRight: IS_EXPO_GO ? 68 : 16,
+    paddingTop: 6,
+    paddingBottom: 4,
   },
-  settingTitle: { fontSize: 16, fontWeight: '700', color: '#78350F' },
-  settingSub: { fontSize: 13, color: '#92400E', marginTop: 2 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  emptyText: { fontSize: 18, fontWeight: '600', color: '#334155' },
-  emptySub: { fontSize: 15, color: '#64748B', textAlign: 'center' },
-  card: {
+  title: { fontFamily: fonts.black, fontSize: 32, lineHeight: 40, letterSpacing: -0.8, color: colors.white },
+  test: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  testText: { fontSize: 15, color: colors.white },
+  list: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16, gap: TICKET_GAP },
+  below: { gap: 14, paddingHorizontal: 4, paddingTop: 2 },
+  empty: { alignItems: 'center', gap: 6, paddingVertical: 48 },
+  emptyTitle: { fontFamily: fonts.black, fontSize: 24, color: colors.white },
+  note: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: colors.muted },
+  demo: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  demoTitle: { fontSize: 17, color: colors.white },
+  footer: { paddingHorizontal: 16, paddingTop: 10 },
+  newButton: {
+    height: 58,
+    borderRadius: 14,
+    backgroundColor: colors.pink,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
-    borderRadius: 14,
-    padding: 16,
-    gap: 12,
-    elevation: 1,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
+    justifyContent: 'center',
+    gap: 8,
   },
-  cardTitle: { fontSize: 17, fontWeight: '700', color: '#0F172A' },
-  cardSub: { fontSize: 14, color: '#475569', marginTop: 2 },
-  cardHint: { fontSize: 12, color: '#94A3B8', marginTop: 4 },
-  footer: { flexDirection: 'row', gap: 12, padding: 16 },
-  button: { flex: 1, height: 52, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  primary: { backgroundColor: '#2563EB' },
-  primaryText: { color: 'white', fontSize: 16, fontWeight: '700' },
-  secondary: { backgroundColor: '#E2E8F0' },
-  secondaryText: { color: '#334155', fontSize: 16, fontWeight: '600' },
+  newText: { fontSize: 19 },
 });

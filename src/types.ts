@@ -13,5 +13,7 @@ export type Alarm = {
 export type RingingState = {
   alarmId: string;
   alarmName: string;
+  /** metre; test alarmında ve eski kayıtlarda yok ya da 0 */
+  radius?: number;
   startedAt: number;
 };

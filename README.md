@@ -8,16 +8,22 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 - Haritaya dokunarak veya adres arayarak hedef seçme, işareti sürükleyerek ince ayar
 - 30 m ile 3 km arası yarıçap (kaydırıcı + 50 / 100 / 200 / 500 / 1000 m kısayolları)
 - Arka planda konum takibi (telefon kilitliyken de çalışır)
-- Çembere girince: tam ekran kırmızı alarm, döngüde çalan ses, titreşim, ekranı uyanık tutma
+- Çembere girince: tam ekran bilet, döngüde çalan ses, titreşim, ekranı uyanık tutma
 - Uygulama askıdaysa: alarm kanalı üzerinden 30 sn arayla tekrar eden sesli bildirimler
 - Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sil (basılı tut), canlı uzaklık
-- "Sesi dene" butonu ile alarmı anında test etme
+- "Alarmı dene" tuşu ile alarmı anında test etme
 
 Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
+## Görünüm: bilet koçanı
+
+Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
+koçanı yırtarak durdurulur. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
+azalt" açıksa kapanır.
+
 ## Demo modu
 
-Ana ekranın üstündeki sarı kutudaki anahtar. Açıkken konum sadece uygulama ekranı açıkken takip
+Bilet listesinin altındaki anahtar. Açıkken konum sadece uygulama ekranı açıkken takip
 edilir, arka plan izni istenmez ve ekran kendiliğinden kapanmaz. Expo Go arka plan konumunu
 desteklemediği için Expo Go'da demo modu her zaman açıktır. Development build'de kapatınca gerçek
 arka plan takibine geçer.
@@ -55,7 +61,7 @@ npm install
 npx expo start
 ```
 
-Telefona Expo Go'yu kur, QR kodu okut. Harita, nokta/yarıçap seçimi, liste ve "Sesi dene" çalışır.
+Telefona Expo Go'yu kur, QR kodu okut. Harita, nokta/yarıçap seçimi, liste ve "Alarmı dene" çalışır.
 **Ama arka plan konum takibi Expo Go'da çalışmaz** (Android'de hiç, iOS'ta kısıtlı). Gerçek kullanım
 için development build gerekir.
 
@@ -111,9 +117,13 @@ src/tracking.ts              arka plan konum görevi, mesafe kontrolü, izinler
 src/alarm.ts                 bildirim kanalı, tekrar eden bildirimler, döngülü ses
 src/storage.ts               AsyncStorage ile alarmların kaydı
 src/geo.ts                   haversine mesafe
+src/theme.ts                 renkler ve yazı tipleri
+src/motion.ts                animasyon eğrileri ve zamanlayıcılar
+src/components/ui.tsx        tuş, anahtar, simge, kesik çizgi
+src/components/Ticket.tsx    listedeki alarm bileti
 src/screens/MapScreen.tsx    harita, nokta ve yarıçap seçimi, adres arama
 src/screens/AlarmListScreen.tsx  kaydedilmiş alarmlar
-src/screens/RingingScreen.tsx    tam ekran "Uyan!" ekranı
+src/screens/RingingScreen.tsx    koçanı yırtılan tam ekran alarm bileti
 assets/alarm.wav             alarm sesi (28 sn bip)
 ```
 
