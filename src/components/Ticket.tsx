@@ -3,6 +3,7 @@ import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
 import { easeIn, easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
+import type { OpeningMotion } from '../opening';
 import type { Alarm } from '../types';
 import { Button, Mono, Perforation, Title, Toggle } from './ui';
 
@@ -58,13 +59,15 @@ type Props = {
   /** Silinirken sağdan dışarı kayar. */
   removing: boolean;
   effect?: TicketEffect;
+  /** Uygulama açılırken desteden listeye geliş hareketi. */
+  entrance?: OpeningMotion['deal'][number];
   onPress: () => void;
   onLongPress: () => void;
   onToggle: (active: boolean) => void;
 };
 
 export default function Ticket(props: Props) {
-  const { alarm, distance, index, away, removing, effect, onPress, onLongPress, onToggle } = props;
+  const { alarm, distance, index, away, removing, effect, entrance, onPress, onLongPress, onToggle } = props;
   const reduced = useReducedMotion();
   const cut = new Date(alarm.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
   const out = away || removing;
@@ -72,6 +75,8 @@ export default function Ticket(props: Props) {
   return (
     <Animated.View
       style={{
+        // Destede ilk bilet en üstte durur.
+        zIndex: entrance ? 10 - index : 0,
         opacity: out ? 0 : 1,
         transform: [
           { translateX: removing ? 440 : away ? -460 : 0 },
@@ -83,7 +88,7 @@ export default function Ticket(props: Props) {
         transitionTimingFunction: out ? easeIn : easeOut,
       }}
     >
-      <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : undefined}>
+      <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
         <Animated.View
           style={[
             styles.ticket,
@@ -156,3 +161,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
 });
+
+/** Açılıştaki boş biletler de aynı kalıbı kullanır. */
+export const ticketStyles = { ticket: styles.ticket, hole: styles.hole };

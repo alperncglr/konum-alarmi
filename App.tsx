@@ -36,12 +36,16 @@ export default function App() {
   const [ringing, setRingingState] = useState<RingingState | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [hasActive, setHasActive] = useState(false);
+  const [ringChecked, setRingChecked] = useState(false);
+  /** Alarm çalarken açıldıysa ya da çalmaya başladıysa açılış hareketi oynamaz. */
+  const [opening, setOpening] = useState(true);
   /** Durdurulan alarm: kapanış hareketi sürerken gelen eski kayıt ekranı yeniden açmasın. */
   const dismissedAt = useRef(0);
 
   const checkRinging = useCallback(async () => {
     const next = await getRinging();
     if (next && next.startedAt !== dismissedAt.current) {
+      setOpening(false);
       setRingingState((prev) => (prev?.startedAt === next.startedAt ? prev : next));
     }
     setHasActive((await loadAlarms()).some((a) => a.active));
@@ -51,7 +55,7 @@ export default function App() {
     getSettings().then(setSettings);
     setupNotifications().catch(() => {});
     syncTracking().catch(() => {});
-    checkRinging();
+    checkRinging().finally(() => setRingChecked(true));
 
     // Arka plan görevi alarmı tetiklediyse ekrana getir.
     const poll = setInterval(checkRinging, 1500);
@@ -81,7 +85,8 @@ export default function App() {
   };
 
   // Alarm çalıyorsa yazı tipini bekleme: durdurma tuşu her durumda hemen görünmeli.
-  if (!fontsLoaded && !fontError && !ringing) return <View style={styles.root} />;
+  const ready = ringChecked && (fontsLoaded || fontError);
+  if (!ready && !ringing) return <View style={styles.root} />;
 
   return (
     <SafeAreaProvider>
@@ -93,6 +98,7 @@ export default function App() {
           onChangeSettings={changeSettings}
           away={listAway}
           event={event}
+          opening={opening}
           onNew={() => openMap(null)}
           onEdit={openMap}
           onTestRing={checkRinging}

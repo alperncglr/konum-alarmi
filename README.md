@@ -17,6 +17,9 @@ Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
 ## Görünüm: bilet koçanı
 
+Uygulama açılırken ilk üç bilet desteden listeye dizilir, alttaki boş bilet "Yeni bilet kes" düğmesine
+dönüşür. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
+
 Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
 koçanı yırtarak durdurulur. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
 azalt" açıksa kapanır.
@@ -119,8 +122,10 @@ src/storage.ts               AsyncStorage ile alarmların kaydı
 src/geo.ts                   haversine mesafe
 src/theme.ts                 renkler ve yazı tipleri
 src/motion.ts                animasyon eğrileri ve zamanlayıcılar
+src/opening.ts               açılış hareketinin zamanları ve yolları
 src/components/ui.tsx        tuş, anahtar, simge, kesik çizgi
 src/components/Ticket.tsx    listedeki alarm bileti
+src/components/Opening.tsx   açılıştaki uygulama adı ve düğmeye dönüşen bilet
 src/screens/MapScreen.tsx    harita, nokta ve yarıçap seçimi, adres arama
 src/screens/AlarmListScreen.tsx  kaydedilmiş alarmlar
 src/screens/RingingScreen.tsx    koçanı yırtılan tam ekran alarm bileti

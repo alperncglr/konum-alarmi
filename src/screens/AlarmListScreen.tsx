@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import * as Location from 'expo-location';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,9 @@ import { IS_EXPO_GO, type Settings } from '../settings';
 import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
+import { BlankTickets, MorphingTicket, OpeningName } from '../components/Opening';
 import Ticket, { TICKET_GAP, type TicketEffect } from '../components/Ticket';
+import { BUTTON_HEIGHT, DECK_SIZE, openingMotion } from '../opening';
 import type { Alarm } from '../types';
 
 /** Başka bir ekrandan dönüldüğünde listede oynatılacak hareket. */
@@ -23,13 +25,27 @@ type Props = {
   /** Harita ekranı üstteyken biletler dışarı kayar. */
   away: boolean;
   event: ListEvent | null;
+  /** Uygulama yeni açıldıysa bilet destesi hareketini oynatır. */
+  opening: boolean;
   onNew: () => void;
   onEdit: (alarm: Alarm) => void;
   onTestRing: () => void;
 };
 
+/** Desteye sığmayan biletler listede sonradan belirir. */
+const LATE = {
+  animationName: {
+    from: { opacity: 0, transform: [{ translateY: 40 }] },
+    to: { opacity: 1, transform: [{ translateY: 0 }] },
+  },
+  animationDuration: '0.35s',
+  animationDelay: '1.7s',
+  animationTimingFunction: easeOut,
+  animationFillMode: 'both',
+} as const;
+
 export default function AlarmListScreen(props: Props) {
-  const { settings, onChangeSettings, away, event, onNew, onEdit, onTestRing } = props;
+  const { settings, onChangeSettings, away, event, opening, onNew, onEdit, onTestRing } = props;
   const insets = useSafeAreaInsets();
   const { after, reduced } = useSequence();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -38,6 +54,17 @@ export default function AlarmListScreen(props: Props) {
   const [here, setHere] = useState<{ latitude: number; longitude: number } | null>(null);
   const [effects, setEffects] = useState<Record<string, TicketEffect>>({});
   const [removing, setRemoving] = useState<string | null>(null);
+  const screen = useWindowDimensions();
+  // Açılış: önce kayıtlı biletler beklenir, deste oynar, sonra başlık ve ayarlar belirir.
+  const [phase, setPhase] = useState<'wait' | 'play' | 'reveal' | 'done'>(
+    opening && !reduced ? 'wait' : 'done',
+  );
+  const [deck, setDeck] = useState(0);
+  const bottomSpace = Math.max(insets.bottom, 16) + 8;
+  const motion = useMemo(
+    () => openingMotion(deck, { height: screen.height, top: insets.top + 60, bottom: bottomSpace }),
+    [deck, screen.height, insets.top, bottomSpace],
+  );
 
   const refresh = useCallback(async () => {
     const next = await loadAlarms();
@@ -47,10 +74,17 @@ export default function AlarmListScreen(props: Props) {
   }, []);
 
   useEffect(() => {
-    refresh();
+    refresh()
+      .then((list) => setDeck(Math.min(list.length, DECK_SIZE)))
+      .finally(() => setPhase((p) => (p === 'wait' ? 'play' : p)));
     const id = setInterval(refresh, 3000); // arka plan görevi bir alarmı kapatmış olabilir
     return () => clearInterval(id);
   }, [refresh]);
+
+  useEffect(() => {
+    if (phase === 'play') after(motion.revealAt, () => setPhase((p) => (p === 'play' ? 'reveal' : p)));
+    if (phase === 'reveal') after(motion.doneAt - motion.revealAt, () => setPhase('done'));
+  }, [phase, motion, after]);
 
   const play = useCallback(
     (next: Record<string, TicketEffect>, ms: number) => {
@@ -144,11 +178,13 @@ export default function AlarmListScreen(props: Props) {
 
   const anyActive = alarms.some((a) => a.active);
   const demo = settings?.demoMode ?? false;
+  const moving = phase === 'play' || phase === 'reveal';
+  const covered = phase === 'wait' || phase === 'play';
   const fade = {
-    opacity: away ? 0 : 1,
+    opacity: away || covered ? 0 : 1,
     transitionProperty: ['opacity', 'transform'],
     transitionDuration: reduced ? 0 : 300,
-    transitionDelay: away || reduced ? 0 : 180,
+    transitionDelay: away || reduced || moving ? 0 : 180,
     transitionTimingFunction: easeOut,
   } as const;
 
@@ -171,11 +207,12 @@ export default function AlarmListScreen(props: Props) {
 
       <ScrollView
         ref={scroll}
-        style={styles.flex}
+        // Deste listenin dışına taşar ve düğmeye dönüşen biletin üstünde durur.
+        style={[styles.flex, phase === 'play' && styles.overflowing]}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
       >
-        {alarms.map((alarm, i) => (
+        {(phase === 'wait' ? [] : alarms).map((alarm, i) => (
           <Ticket
             key={alarm.id}
             alarm={alarm}
@@ -184,6 +221,7 @@ export default function AlarmListScreen(props: Props) {
             away={away}
             removing={removing === alarm.id}
             effect={effects[alarm.id]}
+            entrance={moving ? (motion.deal[i] ?? LATE) : undefined}
             onPress={() => onEdit(alarm)}
             onLongPress={() => remove(alarm)}
             onToggle={(v) => toggle(alarm, v)}
@@ -194,7 +232,7 @@ export default function AlarmListScreen(props: Props) {
           {loaded && alarms.length === 0 && (
             <View style={styles.empty}>
               <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
-              <Title style={styles.note}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
+              <Title style={styles.emptyText}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
             </View>
           )}
           {alarms.length > 0 && (
@@ -227,11 +265,13 @@ export default function AlarmListScreen(props: Props) {
         </Animated.View>
       </ScrollView>
 
+      {moving && <BlankTickets motion={motion} />}
+
       <Animated.View
         style={[
           styles.footer,
           {
-            paddingBottom: Math.max(insets.bottom, 16) + 8,
+            paddingBottom: bottomSpace,
             transform: [{ translateY: away ? 160 : 0 }],
             transitionProperty: 'transform',
             transitionDuration: reduced ? 0 : 500,
@@ -239,17 +279,31 @@ export default function AlarmListScreen(props: Props) {
           },
         ]}
       >
-        <Button onPress={onNew} faceStyle={styles.newButton}>
-          <Icon name="plus" />
-          <Title style={styles.newText}>Yeni bilet kes</Title>
-        </Button>
+        <View>
+          <View style={{ opacity: phase === 'done' ? 1 : 0 }}>
+            <Button onPress={onNew} faceStyle={styles.newButton}>
+              <Icon name="plus" />
+              <Title style={styles.newText}>Yeni bilet kes</Title>
+            </Button>
+          </View>
+          {moving && <MorphingTicket motion={motion} />}
+        </View>
       </Animated.View>
+
+      {moving && (
+        // Dokununca açılış atlanır.
+        <Pressable style={styles.skip} accessible={false} onPress={() => setPhase('done')}>
+          <OpeningName width={screen.width} height={screen.height} />
+        </Pressable>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  overflowing: { overflow: 'visible', zIndex: 1 },
+  skip: { ...StyleSheet.absoluteFill, zIndex: 2 },
   container: { ...StyleSheet.absoluteFill, backgroundColor: colors.bg },
   header: {
     flexDirection: 'row',
@@ -266,14 +320,28 @@ const styles = StyleSheet.create({
   testText: { fontSize: 15, color: colors.white },
   list: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 16, gap: TICKET_GAP },
   below: { gap: 14, paddingHorizontal: 4, paddingTop: 2 },
-  empty: { alignItems: 'center', gap: 6, paddingVertical: 48 },
-  emptyTitle: { fontFamily: fonts.black, fontSize: 24, color: colors.white },
+  /** Boş bilet yeri. */
+  empty: {
+    minHeight: 146,
+    marginHorizontal: -4,
+    marginTop: -2,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: colors.switchOffOnBg,
+    borderRadius: 14,
+  },
+  emptyTitle: { fontSize: 23, letterSpacing: -0.3, color: colors.white },
+  emptyText: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 22, color: colors.muted },
   note: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 19, color: colors.muted },
   demo: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   demoTitle: { fontSize: 17, color: colors.white },
   footer: { paddingHorizontal: 16, paddingTop: 10 },
   newButton: {
-    height: 58,
+    height: BUTTON_HEIGHT,
     borderRadius: 14,
     backgroundColor: colors.pink,
     flexDirection: 'row',
