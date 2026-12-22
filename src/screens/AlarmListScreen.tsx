@@ -5,15 +5,18 @@ import { distanceMeters, formatDistance } from '../geo';
 import { deleteAlarm, loadAlarms, saveAlarms } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { triggerAlarm } from '../alarm';
+import { IS_EXPO_GO, type Settings } from '../settings';
 import type { Alarm } from '../types';
 
 type Props = {
+  settings: Settings | null;
+  onChangeSettings: (s: Settings) => void;
   onNew: () => void;
   onEdit: (alarm: Alarm) => void;
   onTestRing: () => void;
 };
 
-export default function AlarmListScreen({ onNew, onEdit, onTestRing }: Props) {
+export default function AlarmListScreen({ settings, onChangeSettings, onNew, onEdit, onTestRing }: Props) {
   const [alarms, setAlarms] = useState<Alarm[]>([]);
   const [here, setHere] = useState<{ latitude: number; longitude: number } | null>(null);
 
@@ -81,16 +84,37 @@ export default function AlarmListScreen({ onNew, onEdit, onTestRing }: Props) {
   };
 
   const anyActive = alarms.some((a) => a.active);
+  const demo = settings?.demoMode ?? false;
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Konum Alarmı</Text>
         <Text style={styles.subtitle}>
-          {anyActive
-            ? 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'
-            : 'Bir hedef seç, yaklaşınca seni uyandırayım.'}
+          {!anyActive
+            ? 'Bir hedef seç, yaklaşınca seni uyandırayım.'
+            : demo
+              ? 'Takip açık. Demo modunda: uygulamayı açık bırak, ekran kapanmaz.'
+              : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
         </Text>
+      </View>
+
+      <View style={styles.settingRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.settingTitle}>Demo modu</Text>
+          <Text style={styles.settingSub}>
+            {IS_EXPO_GO
+              ? 'Expo Go arka plan konumunu desteklemiyor, bu yüzden hep açık. Alarm sadece uygulama ekranı açıkken çalışır.'
+              : 'Alarm sadece uygulama ekranı açıkken çalışır, arka plan izni istenmez.'}
+          </Text>
+        </View>
+        <Switch
+          value={demo}
+          disabled={IS_EXPO_GO || !settings}
+          onValueChange={(v) => {
+            if (settings) onChangeSettings({ ...settings, demoMode: v });
+          }}
+        />
       </View>
 
       <FlatList
@@ -140,6 +164,18 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   title: { fontSize: 28, fontWeight: '800', color: '#0F172A' },
   subtitle: { fontSize: 15, color: '#475569', marginTop: 4 },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#FEF3C7',
+  },
+  settingTitle: { fontSize: 16, fontWeight: '700', color: '#78350F' },
+  settingSub: { fontSize: 13, color: '#92400E', marginTop: 2 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
   emptyText: { fontSize: 18, fontWeight: '600', color: '#334155' },
   emptySub: { fontSize: 15, color: '#64748B', textAlign: 'center' },

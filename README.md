@@ -15,6 +15,27 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 
 Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
+## Demo modu
+
+Ana ekranın üstündeki sarı kutudaki anahtar. Açıkken konum sadece uygulama ekranı açıkken takip
+edilir, arka plan izni istenmez ve ekran kendiliğinden kapanmaz. Expo Go arka plan konumunu
+desteklemediği için Expo Go'da demo modu her zaman açıktır. Development build'de kapatınca gerçek
+arka plan takibine geçer.
+
+## Windows'ta çalıştırma (PowerShell)
+
+```powershell
+cd C:\Users\Win11\Downloads\konum-alarmi
+npm install
+npx expo start
+```
+
+- Telefon ve bilgisayar aynı Wi-Fi'da olmalı. QR kodu iPhone'da Kamera ile, Android'de Expo Go ile okut.
+- Aynı ağda değilseniz ya da bağlanmıyorsa: `npx expo start --tunnel`
+- PowerShell "running scripts is disabled" derse `npx.cmd expo start` yaz ya da bir kez
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` çalıştır.
+- Güncelleme sonrası eski kod gelirse önbelleği temizle: `npx expo start -c`
+
 ## Neden işletim sisteminin geofence API'si değil?
 
 Android ve iOS'un hazır geofence'i 100-200 m altındaki çemberlerde güvenilir değil ve tetiklenmesi

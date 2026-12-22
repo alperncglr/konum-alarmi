@@ -3,6 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import { distanceMeters } from './geo';
 import { loadAlarms, saveAlarms } from './storage';
 import { triggerAlarm } from './alarm';
+import { getSettings } from './settings';
 
 export const LOCATION_TASK = 'konum-alarmi-location-task';
 
@@ -30,7 +31,7 @@ export async function checkPosition(coords: { latitude: number; longitude: numbe
   const alarms = await loadAlarms();
   const active = alarms.filter((a) => a.active);
   if (active.length === 0) {
-    await stopTracking();
+    await stopTracking().catch(() => {});
     return;
   }
 
@@ -41,7 +42,7 @@ export async function checkPosition(coords: { latitude: number; longitude: numbe
   await saveAlarms(alarms.map((a) => (a.id === hit.id ? { ...a, active: false } : a)));
   await triggerAlarm(hit);
 
-  if (!alarms.some((a) => a.active && a.id !== hit.id)) await stopTracking();
+  if (!alarms.some((a) => a.active && a.id !== hit.id)) await stopTracking().catch(() => {});
 }
 
 export type PermissionResult = 'ok' | 'no-foreground' | 'no-background';
@@ -49,6 +50,9 @@ export type PermissionResult = 'ok' | 'no-foreground' | 'no-background';
 export async function requestLocationPermissions(): Promise<PermissionResult> {
   const fg = await Location.requestForegroundPermissionsAsync();
   if (!fg.granted) return 'no-foreground';
+  // Demo modunda (ve Expo Go'da) arka plan izni istenmez: Expo Go'nun Info.plist'inde bu izin
+  // metni olmadığı için iOS istek anında hata veriyor.
+  if ((await getSettings()).demoMode) return 'ok';
   const bg = await Location.requestBackgroundPermissionsAsync();
   if (!bg.granted) return 'no-background';
   return 'ok';
@@ -78,9 +82,16 @@ export async function stopTracking(): Promise<void> {
   }
 }
 
-/** Aktif alarm varsa takibi açar, yoksa kapatır. */
+/**
+ * Aktif alarm varsa arka plan takibini açar, yoksa kapatır.
+ * Demo modunda arka plan takibi hiç açılmaz; takibi App.tsx'teki ön plan izleyicisi yapar.
+ */
 export async function syncTracking(): Promise<void> {
   const alarms = await loadAlarms();
+  if ((await getSettings()).demoMode) {
+    await stopTracking().catch(() => {});
+    return;
+  }
   if (alarms.some((a) => a.active)) {
     const bg = await Location.getBackgroundPermissionsAsync();
     if (bg.granted) await startTracking();
