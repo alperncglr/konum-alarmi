@@ -7,6 +7,8 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "runtimeVersion": { "policy": "sdkVersion" },
+    "updates": { "url": "https://u.expo.dev/d846677a-58d5-4216-a91c-7597da5915bf" },
+    "extra": { "eas": { "projectId": "d846677a-58d5-4216-a91c-7597da5915bf" } },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.alperen.konumalarmi",
