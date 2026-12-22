@@ -25,16 +25,17 @@ export function useSequence() {
   return { after, reduced };
 }
 
-/** Haritadaki çember gibi stil olmayan sayıları yay hareketiyle hedefe götürür. */
-export function useSpringNumber(target: number, reduced: boolean) {
+/** Haritadaki çember gibi stil olmayan sayıları yay hareketiyle hedefe götürür. `instant` iken hedefi birebir izler. */
+export function useSpringNumber(target: number, instant: boolean) {
   const [value, setValue] = useState(target);
   const current = useRef(target);
   const velocity = useRef(0);
 
   useEffect(() => {
-    if (reduced) {
+    if (instant) {
       current.current = target;
       velocity.current = 0;
+      setValue(target);
       return;
     }
     let frame = 0;
@@ -61,7 +62,7 @@ export function useSpringNumber(target: number, reduced: boolean) {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [target, reduced]);
+  }, [target, instant]);
 
   /** Bir sonraki hedefe sıfırdan büyüyerek başlar. */
   const restart = useCallback(() => {
@@ -69,5 +70,5 @@ export function useSpringNumber(target: number, reduced: boolean) {
     velocity.current = 0;
   }, []);
 
-  return { value: Math.max(reduced ? target : value, 1), restart };
+  return { value: Math.max(instant ? target : value, 1), restart };
 }

@@ -22,6 +22,7 @@ import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission } from '../alarm';
 import { colors, fonts } from '../theme';
 import { easeIn, easeOut, springy, useSequence, useSpringNumber } from '../motion';
+import { LiveCircle, useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
 import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
 import type { Alarm } from '../types';
 
@@ -30,6 +31,8 @@ const PRESETS = [50, 100, 200, 500, 1000];
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 3000;
 const PRINT_MS = 1000;
+/** Kaydırıcı metre metre akar, bilete 10 metrelik adımlar yazılır. */
+const roundRadius = (r: number) => Math.round(r / 10) * 10;
 
 type Props = {
   editing: Alarm | null;
@@ -119,7 +122,16 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
-  const circle = useSpringNumber(radius, reduced);
+  const [naming, setNaming] = useState(false);
+  /** Haritanın çizdiği yarıçap. Kaydırıcı sürüklenirken `radius` ilerler, bu bekler. */
+  const [drawn, setDrawn] = useState(radius);
+  /** Sürüklerken değişmez: geri beslenen değer parmağın altındaki tutamacı titretir. */
+  const [sliderValue, setSliderValue] = useState(radius);
+  const [presetTaps, setPresetTaps] = useState(0);
+  const [sliding, setSliding] = useState(false);
+  const following = useRef(false);
+  const live = useLiveCircle(mapRef);
+  const circle = useSpringNumber(drawn, reduced || sliding || usesLiveCircle);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setPhase((p) => (p === 'enter' ? 'open' : p)));
@@ -153,8 +165,14 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
     })().catch(() => {});
   }, [editing]);
 
-  const placePin = (coord: LatLng) => {
-    circle.restart();
+  /** `settle`: harita da hareket ediyorsa çember, hareket bitince büyür. */
+  const placePin = (coord: LatLng, settle = 0) => {
+    if (!usesLiveCircle) circle.restart();
+    else if (!reduced) {
+      after(settle, async () => {
+        if (await live.start(coord, 0)) live.springTo(radius, 250, () => live.finish());
+      });
+    }
     setPoint(coord);
     setPinMoving(true);
     setPinKey((k) => k + 1);
@@ -186,6 +204,48 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
     [],
   );
 
+  const onSlideStart = async () => {
+    if (!point) return;
+    setSliding(true);
+    following.current = usesLiveCircle && (await live.start(point, radius));
+  };
+
+  const onSlide = (r: number) => {
+    live.meters.value = r;
+    setRadius(roundRadius(r));
+    if (!following.current) setDrawn(r);
+  };
+
+  const onSlideEnd = (r: number) => {
+    const next = roundRadius(r);
+    following.current = false;
+    live.meters.value = next;
+    setSliding(false);
+    setRadius(next);
+    setSliderValue(next);
+    setDrawn(next);
+    const center = point;
+    if (!center) return;
+    if (usesLiveCircle) live.finish(() => fitCircle(center, next));
+    else fitCircle(center, next);
+  };
+
+  const choosePreset = async (center: LatLng, next: number) => {
+    const from = radius;
+    setRadius(next);
+    setSliderValue(next);
+    setPresetTaps((n) => n + 1);
+    if (usesLiveCircle && !reduced && (await live.start(center, from))) {
+      live.springTo(next, 0, () => {
+        setDrawn(next);
+        live.finish(() => fitCircle(center, next));
+      });
+      return;
+    }
+    setDrawn(next);
+    fitCircle(center, next);
+  };
+
   const search = async () => {
     if (!query.trim()) return;
     Keyboard.dismiss();
@@ -197,7 +257,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
         return;
       }
       const coord = { latitude: res.latitude, longitude: res.longitude };
-      placePin(coord);
+      placePin(coord, 550);
       if (!name) setName(query.trim());
       mapRef.current?.animateToRegion({ ...coord, latitudeDelta: 0.01, longitudeDelta: 0.01 }, 500);
     } catch {
@@ -321,6 +381,8 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
       <KeyboardAvoidingView
         style={styles.window}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        // Arama kutusu zaten yukarıda: ararken bilet klavyenin arkasında kalsın, harita küçülmesin.
+        enabled={naming}
         keyboardVerticalOffset={insets.top + 54}
       >
         <Animated.View
@@ -368,7 +430,15 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
               onPress={onMapPress}
               onLongPress={onMapPress}
             >
-              {point && (
+              {point && usesLiveCircle && (
+                <LiveCircle
+                  center={point}
+                  meters={live.meters}
+                  scale={live.scale}
+                  visible={live.phase !== 'idle'}
+                />
+              )}
+              {point && live.phase !== 'live' && (
                 <Circle
                   center={point}
                   radius={circle.value}
@@ -381,6 +451,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                 <Marker
                   key={pinKey}
                   coordinate={point}
+                  zIndex={1}
                   draggable
                   anchor={{ x: 0.5, y: 1 }}
                   centerOffset={{ x: 0, y: -PIN_HEIGHT / 2 }}
@@ -459,6 +530,8 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                     accessibilityLabel="Alarm adı"
                     value={name}
                     onChangeText={setName}
+                    onFocus={() => setNaming(true)}
+                    onBlur={() => setNaming(false)}
                     returnKeyType="done"
                     maxFontSizeMultiplier={1.25}
                   />
@@ -466,9 +539,10 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                 <View style={styles.row}>
                   <Mono style={styles.label}>Ne kadar kala?</Mono>
                   <Animated.View
-                    key={PRESETS.includes(Math.round(radius)) ? radius : 'slider'}
+                    key={presetTaps}
                     style={
-                      !reduced && {
+                      !reduced &&
+                      presetTaps > 0 && {
                         transformOrigin: 'right center',
                         animationName: pop,
                         animationDuration: 350,
@@ -484,10 +558,11 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                   accessibilityLabel="Ne kadar kala çalsın"
                   minimumValue={MIN_RADIUS}
                   maximumValue={MAX_RADIUS}
-                  step={10}
-                  value={radius}
-                  onValueChange={setRadius}
-                  onSlidingComplete={(r) => fitCircle(point, r)}
+                  step={1}
+                  value={sliderValue}
+                  onSlidingStart={onSlideStart}
+                  onValueChange={onSlide}
+                  onSlidingComplete={onSlideEnd}
                   minimumTrackTintColor={colors.ink}
                   maximumTrackTintColor={colors.ticketTrack}
                   thumbTintColor={colors.pin}
@@ -501,10 +576,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                         style={styles.flex}
                         faceStyle={[styles.chip, selected && styles.chipActive]}
                         accessibilityState={{ selected }}
-                        onPress={() => {
-                          setRadius(p);
-                          fitCircle(point, p);
-                        }}
+                        onPress={() => choosePreset(point, p)}
                       >
                         <Title style={[styles.chipText, selected && styles.chipTextActive]}>
                           {formatDistance(p)}
