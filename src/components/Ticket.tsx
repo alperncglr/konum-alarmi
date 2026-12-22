@@ -1,22 +1,29 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, { useReducedMotion } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
-import { easeIn, easeInOut, easeOut, springy } from '../motion';
+import { easeIn, easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
 import type { Entrance } from '../opening';
 import type { Alarm } from '../types';
 import SwipeToTear from './SwipeToTear';
 import { Button, Mono, Perforation, Star, Title, Toggle } from './ui';
 
-export const TICKET_HEIGHT = 146;
-export const TICKET_GAP = 12;
+const TICKET_HEIGHT = 146;
+const TICKET_GAP = 12;
 /** Biletlerin ekran kenarına uzaklığı. */
 export const TICKET_MARGIN = 16;
 const STUB_WIDTH = 92;
 
 /** Biletin o an oynattığı kısa hareket. */
-export type TicketEffect = 'on' | 'off' | 'new' | 'shift' | 'rise' | 'star';
+export type TicketEffect = 'on' | 'off' | 'new' | 'star';
 
 const press = {
   '0%': { transform: [{ scale: 1 }, { rotate: '0deg' }] },
@@ -36,15 +43,6 @@ const drop = {
   '78%': { transform: [{ translateY: -4 }, { rotate: '0deg' }] },
   '100%': { transform: [{ translateY: 0 }, { rotate: '0deg' }] },
 };
-const shift = {
-  '0%': { transform: [{ translateY: -(TICKET_HEIGHT + TICKET_GAP) }] },
-  '100%': { transform: [{ translateY: 0 }] },
-};
-/** Üstündeki bilet silinince boşluğu doldurur. */
-const rise = {
-  '0%': { transform: [{ translateY: TICKET_HEIGHT + TICKET_GAP }] },
-  '100%': { transform: [{ translateY: 0 }] },
-};
 const starStamp = {
   '0%': { opacity: 0, transform: [{ scale: 3.4 }, { rotate: '-40deg' }] },
   '65%': { opacity: 1, transform: [{ scale: 0.82 }, { rotate: '6deg' }] },
@@ -56,32 +54,41 @@ const stamp = {
   '100%': { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
 };
 
-export const BODY_EFFECTS = {
+const BODY_EFFECTS = {
   on: { animationName: press, animationDuration: 450, animationTimingFunction: springy },
   off: { animationName: shake, animationDuration: 400, animationTimingFunction: 'ease' },
   new: { animationName: drop, animationDuration: 800, animationTimingFunction: easeOut },
-  shift: { animationName: shift, animationDuration: 550, animationTimingFunction: springy },
-  rise: { animationName: rise, animationDuration: 500, animationTimingFunction: springy },
   star: undefined,
 } as const;
 
-/** Önce anahtar döner, sonra bilet yeni sırasına kayar. */
-const MOVE_DELAY = 220;
-const MOVE_DURATION = 480;
-export const MOVE_MS = MOVE_DELAY + MOVE_DURATION + 50;
+/** Bir sıranın yüksekliği. */
+const ROW = TICKET_HEIGHT + TICKET_GAP;
+/** Sıralama değişince önce anahtar döner, sonra bilet yeni yerine kayar. */
+const SORT_DELAY = 220;
+const SORT_DURATION = 480;
+export const SORT_MS = SORT_DELAY + SORT_DURATION + 50;
 
-/** Bilet yeni yerine yerleşti bile; eski yerinden başlayıp oraya kayar. */
-const moveBy = (rows: number) =>
-  ({
-    animationName: {
-      from: { transform: [{ translateY: rows * (TICKET_HEIGHT + TICKET_GAP) }] },
-      to: { transform: [{ translateY: 0 }] },
-    },
-    animationDelay: MOVE_DELAY,
-    animationDuration: MOVE_DURATION,
-    animationTimingFunction: easeInOut,
-    animationFillMode: 'backwards',
-  }) as const;
+/**
+ * `row`. sıranın yeri, değişince oraya kayarak gider. Yer yalnızca bu değerle verilir: yerleşim bir anda
+ * değişip sonra animasyonla geri alınsaydı telefonda bir kare yanlış yerde görünürdü.
+ */
+export function useRowPosition(row: number, sorting: boolean, instant = false) {
+  const reduced = useReducedMotion();
+  const y = useSharedValue(row * ROW);
+  useEffect(() => {
+    const to = row * ROW;
+    if (reduced || instant) y.value = to;
+    else if (sorting)
+      y.value = withDelay(
+        SORT_DELAY,
+        withTiming(to, { duration: SORT_DURATION, easing: Easing.bezier(0.45, 0, 0.15, 1) }),
+      );
+    else y.value = withTiming(to, { duration: 520, easing: Easing.bezier(0.34, 1.56, 0.64, 1) });
+    // Yalnızca sıra değişince oynar; `sorting` o anki değişikliğin türünü söyler.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row]);
+  return y;
+}
 
 type Props = {
   alarm: Alarm;
@@ -91,8 +98,8 @@ type Props = {
   /** Harita ekranına geçilirken bilet soldan dışarı kayar. */
   away: boolean;
   effect?: TicketEffect;
-  /** Sırası değiştiyse kaç sıra aşağıdan geldiği (yukarıdan geldiyse eksi). */
-  move?: number;
+  /** Son değişiklik sıralama mıydı, yoksa bilet mi eklendi / silindi. */
+  sorting: boolean;
   /** Uygulama açılırken yerinde zıplayarak gelir. */
   entrance?: Entrance;
   /** Sil ve Yıldızla düğmeleri açık mı? */
@@ -193,7 +200,7 @@ export default function Ticket(props: Props) {
     index,
     away,
     effect,
-    move,
+    sorting,
     entrance,
     open,
     onOpenChange,
@@ -206,21 +213,24 @@ export default function Ticket(props: Props) {
   const { width } = useWindowDimensions();
   const [active, setActive] = useState(false);
   const swiping = useRef(false);
+  const y = useRowPosition(index, sorting);
+  const place = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
 
   return (
     <Animated.View
-      style={{
-        // Açılıp kapatılan bilet diğerlerinin üstünden geçer.
-        zIndex: active ? 5 : move && (effect === 'on' || effect === 'off') ? 4 : 0,
-        opacity: away ? 0 : 1,
-        transform: [{ translateX: away ? -460 : 0 }, { rotate: away ? '-9deg' : '0deg' }],
-        transitionProperty: ['transform', 'opacity'],
-        transitionDuration: reduced ? 0 : 480,
-        transitionDelay: reduced || effect ? 0 : index * 60,
-        transitionTimingFunction: away ? easeIn : easeOut,
-      }}
+      // Açılıp kapatılan bilet diğerlerinin üstünden geçer.
+      style={[styles.place, { zIndex: active ? 5 : effect === 'on' || effect === 'off' ? 4 : 0 }, place]}
     >
-      <Animated.View style={move && !reduced ? moveBy(move) : undefined}>
+      <Animated.View
+        style={{
+          opacity: away ? 0 : 1,
+          transform: [{ translateX: away ? -460 : 0 }, { rotate: away ? '-9deg' : '0deg' }],
+          transitionProperty: ['transform', 'opacity'],
+          transitionDuration: reduced ? 0 : 480,
+          transitionDelay: reduced || effect ? 0 : index * 60,
+          transitionTimingFunction: away ? easeIn : easeOut,
+        }}
+      >
         <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
           <SwipeToTear
             width={width - TICKET_MARGIN * 2}
@@ -262,6 +272,7 @@ export default function Ticket(props: Props) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  place: { position: 'absolute', left: 0, right: 0, top: 0 },
   ticket: { height: TICKET_HEIGHT, flexDirection: 'row', borderRadius: 14, overflow: 'hidden' },
   info: { flex: 1, paddingVertical: 14, paddingHorizontal: 16, justifyContent: 'space-between' },
   name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3 },

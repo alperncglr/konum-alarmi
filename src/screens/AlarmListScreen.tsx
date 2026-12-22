@@ -9,7 +9,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import * as Location from 'expo-location';
-import Animated from 'react-native-reanimated';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
 import { activeFirst, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
@@ -20,13 +20,7 @@ import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
 import { OpeningScene } from '../components/Opening';
-import Ticket, {
-  BODY_EFFECTS,
-  MOVE_MS,
-  TICKET_GAP,
-  TICKET_MARGIN,
-  type TicketEffect,
-} from '../components/Ticket';
+import Ticket, { SORT_MS, TICKET_MARGIN, useRowPosition, type TicketEffect } from '../components/Ticket';
 import { openingEnd, popIn } from '../opening';
 import type { Alarm } from '../types';
 
@@ -57,27 +51,8 @@ const UNDO_IN = {
   animationDuration: 400,
   animationTimingFunction: springy,
 } as const;
-/** Biletlerin altındaki bölüm de onlarla birlikte kayar. */
-const BELOW = 'below';
-
-/** `index`. sıradan sonraki her şey aynı anda kayar. */
-function moveFrom(list: Alarm[], index: number, effect: 'rise' | 'shift') {
-  const moves: Record<string, TicketEffect> = { [BELOW]: effect };
-  for (const a of list.slice(index)) moves[a.id] = effect;
-  return moves;
-}
-
-/** Biletler aynı kalıp yalnızca sıra değiştiyse, her biletin kaç sıra öteden geldiği. */
-function reorder(before: Alarm[], next: Alarm[]) {
-  const moves: Record<string, number> = {};
-  if (before.length !== next.length) return moves;
-  for (const [i, a] of next.entries()) {
-    const old = before.findIndex((b) => b.id === a.id);
-    if (old < 0) return {};
-    if (old !== i) moves[a.id] = old - i;
-  }
-  return moves;
-}
+const sameOrder = (a: Alarm[], b: Alarm[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
+const byId = (a: Alarm, b: Alarm) => (a.id < b.id ? -1 : 1);
 
 export default function AlarmListScreen(props: Props) {
   const { settings, onChangeSettings, away, event, opening, onNew, onEdit, onTestRing } = props;
@@ -88,31 +63,29 @@ export default function AlarmListScreen(props: Props) {
   const [loaded, setLoaded] = useState(false);
   const [here, setHere] = useState<{ latitude: number; longitude: number } | null>(null);
   const [effects, setEffects] = useState<Record<string, TicketEffect>>({});
-  const [moves, setMoves] = useState<Record<string, number>>({});
+  const [sorting, setSorting] = useState(false);
   const shown = useRef<Alarm[]>([]);
   /** Sil ve Yıldızla düğmeleri açık duran bilet. */
   const [openId, setOpenId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ alarm: Alarm; index: number } | null>(null);
   const screen = useWindowDimensions();
-  const [viewHeight, setViewHeight] = useState(0);
-  const [contentHeight, setContentHeight] = useState(0);
-  const fits = contentHeight <= viewHeight;
+  const [fits, setFits] = useState(true);
+  const heights = useRef({ view: 0, content: 0 });
+  const measure = (h: Partial<typeof heights.current>) => {
+    Object.assign(heights.current, h);
+    setFits(heights.current.content <= heights.current.view);
+  };
   // Açılış: kayıtlı biletler okununca oynar, kaç öge zıplayacağı böylece bilinir.
   const [phase, setPhase] = useState<'wait' | 'play' | 'done'>(opening && !reduced ? 'wait' : 'done');
   const bottomSpace = Math.max(insets.bottom, 16) + 8;
 
   /** Listeyi yeniler; sırası değişen biletler yeni yerine kayarak gider. */
-  const show = useCallback(
-    (next: Alarm[]) => {
-      const from = reorder(shown.current, next);
-      shown.current = next;
-      setAlarms(next);
-      if (Object.keys(from).length === 0) return;
-      setMoves(from);
-      after(MOVE_MS, () => setMoves((current) => (current === from ? {} : current)));
-    },
-    [after],
-  );
+  const show = useCallback((next: Alarm[]) => {
+    const before = shown.current;
+    shown.current = next;
+    setAlarms(next);
+    if (!sameOrder(before, next)) setSorting(sameOrder([...before].sort(byId), [...next].sort(byId)));
+  }, []);
 
   const refresh = useCallback(async () => {
     const next = await loadAlarms();
@@ -155,18 +128,13 @@ export default function AlarmListScreen(props: Props) {
 
   useEffect(() => {
     if (!event) return;
-    refresh().then((list) => {
+    refresh().then(() => {
       if (event.type === 'rang') {
         play({ [event.id]: 'off' }, 500);
         return;
       }
-      const next: Record<string, TicketEffect> = { [event.id]: 'new' };
-      if (event.type === 'created') {
-        scroll.current?.scrollTo({ y: 0, animated: false });
-        for (const a of list) if (a.id !== event.id) next[a.id] = 'shift';
-        next[BELOW] = 'shift';
-      }
-      play(next, 1100);
+      if (event.type === 'created') scroll.current?.scrollTo({ y: 0, animated: false });
+      play({ [event.id]: 'new' }, 1100);
     });
   }, [event, refresh, play]);
 
@@ -200,7 +168,7 @@ export default function AlarmListScreen(props: Props) {
     }
     const next = activeFirst(alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a)));
     show(next);
-    play({ [alarm.id]: active ? 'on' : 'off' }, MOVE_MS);
+    play({ [alarm.id]: active ? 'on' : 'off' }, SORT_MS);
     await saveAlarms(next);
     await syncTracking();
   };
@@ -224,7 +192,6 @@ export default function AlarmListScreen(props: Props) {
     show(next);
     setOpenId(null);
     setUndo({ alarm, index });
-    play(moveFrom(next, index, 'rise'), 550);
     await syncTracking();
   };
 
@@ -236,7 +203,7 @@ export default function AlarmListScreen(props: Props) {
     const next = activeFirst(list);
     await saveAlarms(next);
     show(next);
-    play({ ...moveFrom(next, next.indexOf(undo.alarm) + 1, 'shift'), [undo.alarm.id]: 'new' }, 1100);
+    play({ [undo.alarm.id]: 'new' }, 1100);
     await syncTracking();
   };
 
@@ -254,6 +221,11 @@ export default function AlarmListScreen(props: Props) {
   };
 
   const anyActive = alarms.some((a) => a.active);
+  // Biletlerin altındaki bölüm de onlarla birlikte kayar.
+  const rowsEnd = useRowPosition(alarms.length, sorting, phase !== 'done');
+  const rowsHeight = useAnimatedStyle(() => ({ height: Math.max(0, rowsEnd.value) }));
+  // Görünümler hep aynı düzende çizilir, sırayı `index` belirler: yer değiştirirken yeniden kurulmazlar.
+  const rows = alarms.map((alarm, i) => ({ alarm, i })).sort((a, b) => byId(a.alarm, b.alarm));
   const demo = settings?.demoMode ?? false;
   // Biletlerden biri açıkken başka bir yere dokunmak yalnızca onu kapatır.
   const closing = (action: () => void) => (openId ? setOpenId(null) : action());
@@ -266,7 +238,6 @@ export default function AlarmListScreen(props: Props) {
     transitionDelay: away || reduced ? 0 : 180,
     transitionTimingFunction: easeOut,
   } as const;
-  const belowEffect = effects[BELOW];
 
   return (
     <View
@@ -293,68 +264,68 @@ export default function AlarmListScreen(props: Props) {
         ref={scroll}
         // Liste ekrana sığıyorsa kopan parçalar kenarından kesilmeden uçar.
         style={[styles.flex, fits && styles.overflowing]}
-        onLayout={(e) => setViewHeight(e.nativeEvent.layout.height)}
-        onContentSizeChange={(_, h) => setContentHeight(h)}
+        onLayout={(e) => measure({ view: e.nativeEvent.layout.height })}
+        onContentSizeChange={(_, h) => measure({ content: h })}
         onScrollBeginDrag={() => setOpenId(null)}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
       >
-        {(phase === 'wait' ? [] : alarms).map((alarm, i) => (
-          <Ticket
-            key={alarm.id}
-            alarm={alarm}
-            index={i}
-            distance={here ? distanceMeters(here, alarm) : null}
-            away={away}
-            effect={effects[alarm.id]}
-            move={moves[alarm.id]}
-            entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
-            open={openId === alarm.id}
-            onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}
-            onPress={() => closing(() => onEdit(alarm))}
-            onToggle={(v) => closing(() => toggle(alarm, v))}
-            onStar={() => star(alarm)}
-            onDelete={() => remove(alarm)}
-          />
-        ))}
+        <Animated.View style={rowsHeight}>
+          {(phase === 'wait' ? [] : rows).map(({ alarm, i }) => (
+            <Ticket
+              key={alarm.id}
+              alarm={alarm}
+              index={i}
+              distance={here ? distanceMeters(here, alarm) : null}
+              away={away}
+              effect={effects[alarm.id]}
+              sorting={sorting}
+              entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
+              open={openId === alarm.id}
+              onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}
+              onPress={() => closing(() => onEdit(alarm))}
+              onToggle={(v) => closing(() => toggle(alarm, v))}
+              onStar={() => star(alarm)}
+              onDelete={() => remove(alarm)}
+            />
+          ))}
+        </Animated.View>
 
-        <Animated.View style={belowEffect && !reduced ? BODY_EFFECTS[belowEffect] : undefined}>
-          <Animated.View style={[styles.below, fade]}>
-            {loaded && alarms.length === 0 && (
-              <Animated.View style={[styles.empty, pop(2)]}>
-                <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
-                <Title style={styles.emptyText}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
-              </Animated.View>
-            )}
-            {alarms.length > 0 && (
-              <Animated.View style={pop(2 + pops)}>
-                <Title style={styles.note}>
-                  {!anyActive
-                    ? 'Takip kapalı. Uyanmak istediğin bileti aç.'
-                    : demo
-                      ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
-                      : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
-                  {' Silmek ya da yıldızlamak için bileti sağa kaydır.'}
-                </Title>
-              </Animated.View>
-            )}
-            <Animated.View style={[styles.demo, pop(3 + pops)]}>
-              <View style={styles.flex}>
-                <Title style={styles.demoTitle}>Demo modu</Title>
-                <Title style={styles.note}>
-                  {IS_EXPO_GO
-                    ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
-                    : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
-                </Title>
-              </View>
-              <Toggle
-                value={demo}
-                label="Demo modu"
-                offColor={colors.switchOffOnBg}
-                disabled={IS_EXPO_GO || !settings}
-                onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
-              />
+        <Animated.View style={[styles.below, fade]}>
+          {loaded && alarms.length === 0 && (
+            <Animated.View style={[styles.empty, pop(2)]}>
+              <Title style={styles.emptyTitle}>Henüz biletin yok</Title>
+              <Title style={styles.emptyText}>Haritadan bir hedef seç, yaklaşınca seni uyandırayım.</Title>
             </Animated.View>
+          )}
+          {alarms.length > 0 && (
+            <Animated.View style={pop(2 + pops)}>
+              <Title style={styles.note}>
+                {!anyActive
+                  ? 'Takip kapalı. Uyanmak istediğin bileti aç.'
+                  : demo
+                    ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
+                    : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
+                {' Silmek ya da yıldızlamak için bileti sağa kaydır.'}
+              </Title>
+            </Animated.View>
+          )}
+          <Animated.View style={[styles.demo, pop(3 + pops)]}>
+            <View style={styles.flex}>
+              <Title style={styles.demoTitle}>Demo modu</Title>
+              <Title style={styles.note}>
+                {IS_EXPO_GO
+                  ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
+                  : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
+              </Title>
+            </View>
+            <Toggle
+              value={demo}
+              label="Demo modu"
+              offColor={colors.switchOffOnBg}
+              disabled={IS_EXPO_GO || !settings}
+              onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
+            />
           </Animated.View>
         </Animated.View>
       </ScrollView>
@@ -418,7 +389,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: fonts.black, fontSize: 32, lineHeight: 40, letterSpacing: -0.8, color: colors.white },
   test: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   testText: { fontSize: 15, color: colors.white },
-  list: { paddingHorizontal: TICKET_MARGIN, paddingTop: 6, paddingBottom: 16, gap: TICKET_GAP },
+  list: { paddingHorizontal: TICKET_MARGIN, paddingTop: 6, paddingBottom: 16 },
   below: { gap: 14, paddingHorizontal: 4, paddingTop: 2 },
   /** Boş bilet yeri. */
   empty: {
