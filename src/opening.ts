@@ -6,10 +6,11 @@ import { easeIn, easeOut, springy } from './motion';
  * daire ekranı kaplar ve listenin ögeleri tek tek zıplayarak gelir. Zamanlar saniye cinsindendir.
  */
 const ROUTE_START = 0.1;
-const ROUTE_END = 1.75;
-const LETTERS = 1.8;
-const COVER_START = 2.8;
-const COVER_END = 3.3;
+const ROUTE_END = 2.25;
+/** Bundan sonraki her şey biletin varışına göre ayarlı; rotayı yavaşlatmak gerisini bozmaz. */
+const LETTERS = ROUTE_END + 0.05;
+const COVER_START = ROUTE_END + 1.05;
+const COVER_END = ROUTE_END + 1.55;
 const POP_GAP = 0.045;
 const POP = 0.45;
 
@@ -160,16 +161,16 @@ export function openingScene(width: number, height: number) {
   });
   const pin = animation([
     [0, at(away)],
-    [1.42, at(away), cubicBezier(0.5, 0, 0.9, 0.6)],
-    [1.75, at(0)],
-    [1.83, at(0, 1.25, 0.72), easeOut],
-    [2, at(-30 * sx, 0.95, 1.06), cubicBezier(0.42, 0, 1, 1)],
-    [2.15, at(0)],
-    [2.21, at(0, 1.1, 0.9)],
-    [2.3, at(0)],
-    [2.7, at(0), springy],
-    [2.84, at(0, 1.2, 0.75), easeIn],
-    [3.02, at(away)],
+    [ROUTE_END - 0.33, at(away), cubicBezier(0.5, 0, 0.9, 0.6)],
+    [ROUTE_END, at(0)],
+    [ROUTE_END + 0.08, at(0, 1.25, 0.72), easeOut],
+    [ROUTE_END + 0.25, at(-30 * sx, 0.95, 1.06), cubicBezier(0.42, 0, 1, 1)],
+    [ROUTE_END + 0.4, at(0)],
+    [ROUTE_END + 0.46, at(0, 1.1, 0.9)],
+    [ROUTE_END + 0.55, at(0)],
+    [ROUTE_END + 0.95, at(0), springy],
+    [ROUTE_END + 1.09, at(0, 1.2, 0.75), easeIn],
+    [ROUTE_END + 1.27, at(away)],
   ]);
 
   const ring = (from: number) =>
@@ -215,7 +216,7 @@ export function openingScene(width: number, height: number) {
     dots,
     vehicle,
     pin,
-    rings: [ring(1.76), ring(2.16)],
+    rings: [ring(ROUTE_END + 0.01), ring(ROUTE_END + 0.41)],
     letter,
     cover,
     scene,

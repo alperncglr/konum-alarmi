@@ -111,6 +111,22 @@ Uyanmak için şart olmayan, sadece kurulum sonrası tek seferlik ayarlar aşağ
 - Telefon sessizdeyse iOS bildirim sesini kısabilir; titreşim yine gelir. Sessizi aşan "Critical
   Alert" için Apple'dan özel izin gerekiyor, bu sürümde yok.
 
+### Bilgisayar kapalıyken: Expo hesabına yükleme
+
+Kod Expo hesabına yüklenir, telefon Expo Go ile oradan açar. PowerShell'de:
+
+```
+$env:EAS_NO_VCS=1                      # klasörde git yoksa gerekli
+npx.cmd eas-cli@latest login
+npx.cmd eas-cli@latest init            # ilk seferde projeyi hesaba bağlar
+npx.cmd eas-cli@latest update --channel demo --environment preview --platform ios --message "Demo"
+```
+
+- Telefondaki Expo Go'da aynı Expo hesabı açık olmalı.
+- Her kod değişikliğinden sonra yalnızca son komut yeniden çalıştırılır.
+- `runtimeVersion` politikası `sdkVersion`, çünkü Expo Go yalnızca `exposdk:58.0.0` sürümünü açar. Mağaza
+  ya da development build almadan önce `appVersion` yapılmalı.
+
 ## Dosya yapısı
 
 ```
