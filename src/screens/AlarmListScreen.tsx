@@ -12,7 +12,7 @@ import * as Location from 'expo-location';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
-import { deleteAlarm, loadAlarms, saveAlarms } from '../storage';
+import { activeFirst, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { triggerAlarm } from '../alarm';
 import { IS_EXPO_GO, type Settings } from '../settings';
@@ -20,7 +20,13 @@ import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
 import { OpeningScene } from '../components/Opening';
-import Ticket, { BODY_EFFECTS, TICKET_GAP, TICKET_MARGIN, type TicketEffect } from '../components/Ticket';
+import Ticket, {
+  BODY_EFFECTS,
+  MOVE_MS,
+  TICKET_GAP,
+  TICKET_MARGIN,
+  type TicketEffect,
+} from '../components/Ticket';
 import { openingEnd, popIn } from '../opening';
 import type { Alarm } from '../types';
 
@@ -61,6 +67,18 @@ function moveFrom(list: Alarm[], index: number, effect: 'rise' | 'shift') {
   return moves;
 }
 
+/** Biletler aynı kalıp yalnızca sıra değiştiyse, her biletin kaç sıra öteden geldiği. */
+function reorder(before: Alarm[], next: Alarm[]) {
+  const moves: Record<string, number> = {};
+  if (before.length !== next.length) return moves;
+  for (const [i, a] of next.entries()) {
+    const old = before.findIndex((b) => b.id === a.id);
+    if (old < 0) return {};
+    if (old !== i) moves[a.id] = old - i;
+  }
+  return moves;
+}
+
 export default function AlarmListScreen(props: Props) {
   const { settings, onChangeSettings, away, event, opening, onNew, onEdit, onTestRing } = props;
   const insets = useSafeAreaInsets();
@@ -70,6 +88,8 @@ export default function AlarmListScreen(props: Props) {
   const [loaded, setLoaded] = useState(false);
   const [here, setHere] = useState<{ latitude: number; longitude: number } | null>(null);
   const [effects, setEffects] = useState<Record<string, TicketEffect>>({});
+  const [moves, setMoves] = useState<Record<string, number>>({});
+  const shown = useRef<Alarm[]>([]);
   /** Sil ve Yıldızla düğmeleri açık duran bilet. */
   const [openId, setOpenId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ alarm: Alarm; index: number } | null>(null);
@@ -81,12 +101,25 @@ export default function AlarmListScreen(props: Props) {
   const [phase, setPhase] = useState<'wait' | 'play' | 'done'>(opening && !reduced ? 'wait' : 'done');
   const bottomSpace = Math.max(insets.bottom, 16) + 8;
 
+  /** Listeyi yeniler; sırası değişen biletler yeni yerine kayarak gider. */
+  const show = useCallback(
+    (next: Alarm[]) => {
+      const from = reorder(shown.current, next);
+      shown.current = next;
+      setAlarms(next);
+      if (Object.keys(from).length === 0) return;
+      setMoves(from);
+      after(MOVE_MS, () => setMoves((current) => (current === from ? {} : current)));
+    },
+    [after],
+  );
+
   const refresh = useCallback(async () => {
     const next = await loadAlarms();
-    setAlarms(next);
+    show(next);
     setLoaded(true);
     return next;
-  }, []);
+  }, [show]);
 
   useEffect(() => {
     refresh().finally(() => setPhase((p) => (p === 'wait' ? 'play' : p)));
@@ -165,9 +198,9 @@ export default function AlarmListScreen(props: Props) {
         return;
       }
     }
-    const next = alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a));
-    setAlarms(next);
-    play({ [alarm.id]: active ? 'on' : 'off' }, 500);
+    const next = activeFirst(alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a)));
+    show(next);
+    play({ [alarm.id]: active ? 'on' : 'off' }, MOVE_MS);
     await saveAlarms(next);
     await syncTracking();
   };
@@ -180,7 +213,7 @@ export default function AlarmListScreen(props: Props) {
         a.id === alarm.id ? { ...a, starred: !alarm.starred } : a,
       );
       await saveAlarms(next);
-      setAlarms(next);
+      show(next);
       play({ [alarm.id]: 'star' }, 500);
     });
   };
@@ -188,7 +221,7 @@ export default function AlarmListScreen(props: Props) {
   const remove = async (alarm: Alarm) => {
     const index = alarms.findIndex((a) => a.id === alarm.id);
     const next = await deleteAlarm(alarm.id);
-    setAlarms(next);
+    show(next);
     setOpenId(null);
     setUndo({ alarm, index });
     play(moveFrom(next, index, 'rise'), 550);
@@ -198,11 +231,12 @@ export default function AlarmListScreen(props: Props) {
   const restore = async () => {
     if (!undo) return;
     setUndo(null);
-    const next = await loadAlarms();
-    next.splice(undo.index, 0, undo.alarm);
+    const list = await loadAlarms();
+    list.splice(undo.index, 0, undo.alarm);
+    const next = activeFirst(list);
     await saveAlarms(next);
-    setAlarms(next);
-    play({ ...moveFrom(next, undo.index + 1, 'shift'), [undo.alarm.id]: 'new' }, 1100);
+    show(next);
+    play({ ...moveFrom(next, next.indexOf(undo.alarm) + 1, 'shift'), [undo.alarm.id]: 'new' }, 1100);
     await syncTracking();
   };
 
@@ -273,6 +307,7 @@ export default function AlarmListScreen(props: Props) {
             distance={here ? distanceMeters(here, alarm) : null}
             away={away}
             effect={effects[alarm.id]}
+            move={moves[alarm.id]}
             entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
             open={openId === alarm.id}
             onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}

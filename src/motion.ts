@@ -5,6 +5,8 @@ import { cubicBezier, useReducedMotion } from 'react-native-reanimated';
 export const springy = cubicBezier(0.34, 1.56, 0.64, 1);
 /** Hızlı girip yumuşak duran eğri. */
 export const easeOut = cubicBezier(0.22, 1, 0.36, 1);
+/** Yavaş başlayıp yavaş duran eğri. */
+export const easeInOut = cubicBezier(0.45, 0, 0.15, 1);
 /** Yavaş başlayıp hızla çıkan eğri. */
 export const easeIn = cubicBezier(0.6, 0, 0.9, 0.4);
 

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
-import { easeIn, easeOut, springy } from '../motion';
+import { easeIn, easeInOut, easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
 import type { Entrance } from '../opening';
 import type { Alarm } from '../types';
@@ -65,6 +65,24 @@ export const BODY_EFFECTS = {
   star: undefined,
 } as const;
 
+/** Önce anahtar döner, sonra bilet yeni sırasına kayar. */
+const MOVE_DELAY = 220;
+const MOVE_DURATION = 480;
+export const MOVE_MS = MOVE_DELAY + MOVE_DURATION + 50;
+
+/** Bilet yeni yerine yerleşti bile; eski yerinden başlayıp oraya kayar. */
+const moveBy = (rows: number) =>
+  ({
+    animationName: {
+      from: { transform: [{ translateY: rows * (TICKET_HEIGHT + TICKET_GAP) }] },
+      to: { transform: [{ translateY: 0 }] },
+    },
+    animationDelay: MOVE_DELAY,
+    animationDuration: MOVE_DURATION,
+    animationTimingFunction: easeInOut,
+    animationFillMode: 'backwards',
+  }) as const;
+
 type Props = {
   alarm: Alarm;
   distance: number | null;
@@ -73,6 +91,8 @@ type Props = {
   /** Harita ekranına geçilirken bilet soldan dışarı kayar. */
   away: boolean;
   effect?: TicketEffect;
+  /** Sırası değiştiyse kaç sıra aşağıdan geldiği (yukarıdan geldiyse eksi). */
+  move?: number;
   /** Uygulama açılırken yerinde zıplayarak gelir. */
   entrance?: Entrance;
   /** Sil ve Yıldızla düğmeleri açık mı? */
@@ -173,6 +193,7 @@ export default function Ticket(props: Props) {
     index,
     away,
     effect,
+    move,
     entrance,
     open,
     onOpenChange,
@@ -189,7 +210,8 @@ export default function Ticket(props: Props) {
   return (
     <Animated.View
       style={{
-        zIndex: active ? 5 : 0,
+        // Açılıp kapatılan bilet diğerlerinin üstünden geçer.
+        zIndex: active ? 5 : move && (effect === 'on' || effect === 'off') ? 4 : 0,
         opacity: away ? 0 : 1,
         transform: [{ translateX: away ? -460 : 0 }, { rotate: away ? '-9deg' : '0deg' }],
         transitionProperty: ['transform', 'opacity'],
@@ -198,39 +220,41 @@ export default function Ticket(props: Props) {
         transitionTimingFunction: away ? easeIn : easeOut,
       }}
     >
-      <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
-        <SwipeToTear
-          width={width - TICKET_MARGIN * 2}
-          height={TICKET_HEIGHT}
-          name={alarm.name}
-          starred={!!alarm.starred}
-          open={open}
-          onOpenChange={onOpenChange}
-          onStar={onStar}
-          onDelete={onDelete}
-          onActiveChange={setActive}
-          swiping={swiping}
-          copy={
+      <Animated.View style={move && !reduced ? moveBy(move) : undefined}>
+        <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
+          <SwipeToTear
+            width={width - TICKET_MARGIN * 2}
+            height={TICKET_HEIGHT}
+            name={alarm.name}
+            starred={!!alarm.starred}
+            open={open}
+            onOpenChange={onOpenChange}
+            onStar={onStar}
+            onDelete={onDelete}
+            onActiveChange={setActive}
+            swiping={swiping}
+            copy={
+              <TicketFace
+                alarm={alarm}
+                distance={distance}
+                onPress={nothing}
+                onLongPress={nothing}
+                onToggle={nothing}
+                onDelete={nothing}
+              />
+            }
+          >
             <TicketFace
               alarm={alarm}
               distance={distance}
-              onPress={nothing}
-              onLongPress={nothing}
-              onToggle={nothing}
-              onDelete={nothing}
+              effect={effect}
+              onPress={() => !swiping.current && onPress()}
+              onLongPress={() => !swiping.current && onOpenChange(true)}
+              onToggle={(on) => !swiping.current && onToggle(on)}
+              onDelete={onDelete}
             />
-          }
-        >
-          <TicketFace
-            alarm={alarm}
-            distance={distance}
-            effect={effect}
-            onPress={() => !swiping.current && onPress()}
-            onLongPress={() => !swiping.current && onOpenChange(true)}
-            onToggle={(on) => !swiping.current && onToggle(on)}
-            onDelete={onDelete}
-          />
-        </SwipeToTear>
+          </SwipeToTear>
+        </Animated.View>
       </Animated.View>
     </Animated.View>
   );

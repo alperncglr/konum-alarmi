@@ -4,18 +4,26 @@ import type { Alarm, RingingState } from './types';
 const ALARMS_KEY = 'konum-alarmi/alarms';
 const RINGING_KEY = 'konum-alarmi/ringing';
 
+/**
+ * Geçerli biletler hep üstte. Grup içi sıra bozulmadığı için kapatılan bilet son geçerlinin hemen altına,
+ * açılan bilet de geçerlilerin sonuna gelir.
+ */
+export function activeFirst(alarms: Alarm[]): Alarm[] {
+  return [...alarms.filter((a) => a.active), ...alarms.filter((a) => !a.active)];
+}
+
 export async function loadAlarms(): Promise<Alarm[]> {
   const raw = await AsyncStorage.getItem(ALARMS_KEY);
   if (!raw) return [];
   try {
-    return JSON.parse(raw) as Alarm[];
+    return activeFirst(JSON.parse(raw) as Alarm[]);
   } catch {
     return [];
   }
 }
 
 export async function saveAlarms(alarms: Alarm[]): Promise<void> {
-  await AsyncStorage.setItem(ALARMS_KEY, JSON.stringify(alarms));
+  await AsyncStorage.setItem(ALARMS_KEY, JSON.stringify(activeFirst(alarms)));
 }
 
 export async function upsertAlarm(alarm: Alarm): Promise<Alarm[]> {
