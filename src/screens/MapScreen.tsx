@@ -43,7 +43,7 @@ import {
 import { LiveCircle, useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
 import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
 import { TourSpot } from '../components/Tour';
-import { SAMPLE, type TourStep } from '../tour';
+import { SAMPLE, SAMPLE_NAME, type TourStep } from '../tour';
 import type { Alarm } from '../types';
 
 const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
@@ -451,6 +451,18 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
     after(480, onClosed);
   };
 
+  // Ad adımında örnek ad silinip yerine yenisi yazılır.
+  useEffect(() => {
+    if (tour !== 'name') return;
+    const frames = ['', ...Array.from(SAMPLE_NAME, (_, i) => SAMPLE_NAME.slice(0, i + 1))];
+    const ids = frames.map((text, i) => setTimeout(() => setName(text), 1300 + i * 220));
+    return () => {
+      ids.forEach(clearTimeout);
+      // Yazı bitmeden geçilirse ad yarım kalmasın.
+      setName(SAMPLE_NAME);
+    };
+  }, [tour]);
+
   // Mesafe adımında örnek mesafe değişir, haritadaki daire de onunla büyüyüp küçülür.
   const distances = useRef([1000, 200, 500]);
   useEffect(() => {
@@ -665,6 +677,7 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
             ) : (
               <>
                 <View>
+                  <TourSpot step="name" />
                   <Mono style={styles.label}>Varış</Mono>
                   <TextInput
                     style={styles.nameInput}

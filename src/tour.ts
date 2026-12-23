@@ -9,6 +9,7 @@ export type TourStep =
   | 'new'
   | 'search'
   | 'map'
+  | 'name'
   | 'distance'
   | 'save';
 
@@ -61,6 +62,12 @@ export const SPOTS: Record<TourStep, Spot> = {
     radius: 0,
     round: 180,
   },
+  name: {
+    title: 'Yerin adını değiştir',
+    text: 'Seçtiğin yerin adına dokun, istediğin adı yaz. Bilette o ad görünür.',
+    pad: 6,
+    radius: 16,
+  },
   distance: {
     title: 'Alarm çalma mesafesi',
     text: 'Mesafeyi seç. Haritadaki daireye girince alarm çalar.',
@@ -77,11 +84,14 @@ export const CLOSED_TICKET = {
 };
 
 const LIST: TourStep[] = ['ticket', 'toggle', 'swipe', 'test', 'new'];
-const MAP: TourStep[] = ['search', 'map', 'distance', 'save'];
+const MAP: TourStep[] = ['search', 'map', 'name', 'distance', 'save'];
 export const onMap = (step: TourStep) => MAP.includes(step);
 
 /** Hiç bilet yoksa biletle ilgili adımlar atlanır. */
 export const tourSteps = (hasTicket: boolean) => [...(hasTicket ? LIST : LIST.slice(3)), ...MAP];
+
+/** Ad adımında örnek yerin aldığı yeni ad. */
+export const SAMPLE_NAME = 'Ev';
 
 /** Turda haritada gösterilen örnek yer; kaydedilmez. */
 export const SAMPLE = { name: 'Kadıköy İskelesi', latitude: 40.9925, longitude: 29.0232, radius: 500 };
