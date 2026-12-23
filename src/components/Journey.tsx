@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
@@ -27,13 +28,15 @@ type Props = {
   /** Takip başladığından beri hedefe en uzak nokta (metre). */
   start: number | null;
   radius: number;
+  /** Bilet kapanınca otobüs olduğu yerde kalır, görüntü öyle silinir. */
+  active: boolean;
   /** Yola çıkmadan otobüsü sona kadar götürür. */
   preview: boolean;
   onPreviewEnd: () => void;
 };
 
 /** Kalan uzaklık ve hedefe yaklaştıkça yolda ilerleyen otobüs. */
-export default function Journey({ width, distance, start, radius, preview, onPreviewEnd }: Props) {
+export default function Journey({ width, distance, start, radius, active, preview, onPreviewEnd }: Props) {
   const reduced = useReducedMotion();
   const road = width - BUS - PIN - 6;
   const real =
@@ -46,9 +49,14 @@ export default function Journey({ width, distance, start, radius, preview, onPre
   latest.current = { distance, onPreviewEnd };
 
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(progress);
+      return;
+    }
     if (preview) return;
+    setPreviewDistance(null);
     progress.value = reduced ? real : withTiming(real, { duration: 900, easing: Easing.out(Easing.cubic) });
-  }, [real, preview, reduced, progress]);
+  }, [real, active, preview, reduced, progress]);
 
   useEffect(() => {
     if (!preview) return;
@@ -65,10 +73,7 @@ export default function Journey({ width, distance, start, radius, preview, onPre
       clearInterval(id);
       latest.current.onPreviewEnd();
     }, 60);
-    return () => {
-      clearInterval(id);
-      setPreviewDistance(null);
-    };
+    return () => clearInterval(id);
   }, [preview, radius, progress]);
 
   const bus = useAnimatedStyle(() => ({ transform: [{ translateX: progress.value * road }] }));

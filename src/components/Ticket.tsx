@@ -55,11 +55,6 @@ const starStamp = {
   '65%': { opacity: 1, transform: [{ scale: 0.82 }, { rotate: '6deg' }] },
   '100%': { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
 };
-const stamp = {
-  '0%': { opacity: 0, transform: [{ scale: 2.6 }, { rotate: '-16deg' }] },
-  '70%': { opacity: 1, transform: [{ scale: 0.88 }, { rotate: '0deg' }] },
-  '100%': { opacity: 1, transform: [{ scale: 1 }, { rotate: '0deg' }] },
-};
 
 const BODY_EFFECTS = {
   on: { animationName: press, animationDuration: 450, animationTimingFunction: springy },
@@ -80,6 +75,10 @@ export function rowTops(alarms: Alarm[]): number[] {
 const SORT_DELAY = 220;
 const SORT_DURATION = 480;
 const SORT_CURVE = [0.45, 0, 0.15, 1] as const;
+/** Bilet boyunu değiştirmeden önce eski içerik silinir, değişince yenisi belirir. */
+const FADE_OUT = 160;
+const FADE_IN = 220;
+const FADE_IN_DELAY = SORT_DELAY + 300;
 export const SORT_MS = SORT_DELAY + SORT_DURATION + 50;
 
 /**
@@ -149,15 +148,24 @@ function TicketFace(props: FaceProps) {
   const { active } = alarm;
   const reduced = useReducedMotion();
   const cut = new Date(alarm.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
-  const stamped = effect === 'on' || effect === 'off' || effect === 'new';
-  // Tarih, ad, yıldız ve anahtar iki hâlde de aynı; kalanı yer değiştirirken birbirine karışır.
+  // Tarih, ad, yıldız ve anahtar iki hâlde de aynı yerde. Kalanı önce silinir, bilet boyunu değiştirir,
+  // sonra yeni hâli belirir; böylece iki hâl hiç üst üste binmez.
   const layer = (shown: boolean) =>
     ({
       opacity: shown ? 1 : 0,
       transitionProperty: 'opacity',
-      transitionDuration: reduced ? 0 : 300,
-      transitionDelay: reduced ? 0 : shown ? SORT_DELAY + 160 : SORT_DELAY,
+      transitionDuration: reduced ? 0 : shown ? FADE_IN : FADE_OUT,
+      transitionDelay: reduced || !shown ? 0 : FADE_IN_DELAY,
     }) as const;
+  // Uzun ad, altındaki yolculuk silinince ikinci satıra iner; anahtar yukarı çekilince tek satıra yayılır.
+  const [oneLine, setOneLine] = useState(active);
+  useEffect(() => {
+    const id = setTimeout(
+      () => setOneLine(active),
+      reduced ? 0 : active ? FADE_IN_DELAY - 20 : FADE_OUT + 20,
+    );
+    return () => clearTimeout(id);
+  }, [active, reduced]);
   const hidden = (shown: boolean) =>
     ({
       accessibilityElementsHidden: !shown,
@@ -194,44 +202,36 @@ function TicketFace(props: FaceProps) {
         onAccessibilityAction={props.onDelete}
       >
         <Mono>{cut}</Mono>
-        <Title style={styles.name} numberOfLines={active ? 1 : 2}>
+        <Title
+          style={[styles.name, { width: (oneLine ? width : width - STUB_WIDTH) - PADDING * 2 }]}
+          numberOfLines={oneLine ? 1 : 2}
+        >
           {alarm.name}
         </Title>
-        <View style={styles.flex}>
+        <>
           <Animated.View style={[styles.facts, layer(!active)]}>
             <Mono>Uzaklık {distance === null ? '–' : formatDistance(distance)}</Mono>
             <Mono>Kala {formatDistance(alarm.radius)}</Mono>
           </Animated.View>
-          <Animated.View style={[styles.journey, layer(active)]}>
+          <Animated.View style={[styles.journey, { width: width - PADDING * 2 }, layer(active)]}>
             <Journey
               width={width - PADDING * 2}
               distance={distance}
               start={start}
               radius={alarm.radius}
+              active={active}
               preview={preview && active}
               onPreviewEnd={props.onPreviewEnd}
             />
           </Animated.View>
-        </View>
+        </>
       </Button>
 
       <Animated.View style={[styles.side, layer(!active)]} pointerEvents="none" {...hidden(!active)}>
         <Perforation vertical length={CLOSED_HEIGHT} />
-        <Animated.View
-          style={[
-            styles.stamp,
-            stamped &&
-              !reduced && {
-                animationName: stamp,
-                animationDuration: 400,
-                animationDelay: effect === 'new' ? 600 : 0,
-                animationFillMode: 'backwards',
-                animationTimingFunction: 'ease-in',
-              },
-          ]}
-        >
+        <View style={styles.state}>
           <Mono>Kapalı</Mono>
-        </Animated.View>
+        </View>
         <View style={[styles.hole, { left: -10, top: -11 }]} />
         <View style={[styles.hole, { left: -10, top: CLOSED_HEIGHT - 11 }]} />
       </Animated.View>
@@ -329,6 +329,7 @@ export default function Ticket(props: Props) {
       // Açılıp kapatılan ya da yıldızlanan bilet diğerlerinin üstünden geçer.
       style={[styles.place, { zIndex: active ? 5 : effect && effect !== 'new' ? 4 : 0 }, place]}
     >
+      {(effect === 'on' || effect === 'off') && <View style={styles.edge} pointerEvents="none" />}
       <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
         <SwipeToTear
           width={width}
@@ -379,31 +380,39 @@ export default function Ticket(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   place: { position: 'absolute', left: 0, right: 0, top: 0 },
+  /** Aynı renkteki bir biletin üstünden geçerken kenarı belli olsun. */
+  edge: {
+    position: 'absolute',
+    top: -4,
+    bottom: -4,
+    left: -4,
+    right: -4,
+    borderRadius: 18,
+    backgroundColor: colors.bg,
+  },
   ticket: { borderRadius: 14, overflow: 'hidden' },
   press: { position: 'absolute', left: 0, top: 0 },
   info: { height: '100%', paddingVertical: 14, paddingHorizontal: PADDING },
   name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, marginTop: 11 },
+  // Her parçanın yeri biletin üstüne göre sabit: bilet kısalırken içindekiler kaymaz.
   facts: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    left: PADDING,
+    top: CLOSED_HEIGHT - 32,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     columnGap: 14,
   },
-  journey: { ...StyleSheet.absoluteFill, top: 2, bottom: -4 },
+  journey: { position: 'absolute', left: PADDING, top: 73, height: ACTIVE_HEIGHT - FOOT - 73 - 10 },
   bridge: { position: 'absolute', right: 0, top: 50 },
   side: { position: 'absolute', right: 0, top: 0, width: STUB_WIDTH, height: CLOSED_HEIGHT },
-  stamp: { position: 'absolute', left: 2, right: 0, top: 85, alignItems: 'center' },
+  state: { position: 'absolute', left: 2, right: 0, top: 85, alignItems: 'center' },
   toggle: { position: 'absolute', right: 19 },
   foot: {
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 0,
+    top: ACTIVE_HEIGHT - FOOT,
     height: FOOT,
     flexDirection: 'row',
     alignItems: 'center',
