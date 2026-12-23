@@ -129,6 +129,9 @@ type Props = {
   onLocked: () => void;
 };
 
+/** Ad, bilet açıkken de kapalıyken de aynı tek satırda durur; uzunsa yazısı küçülür. */
+const nameSize = (name: string) => Math.max(16, Math.min(23, (23 * 18) / name.length));
+
 type FaceProps = Pick<
   Props,
   | 'alarm'
@@ -157,15 +160,6 @@ function TicketFace(props: FaceProps) {
       transitionDuration: reduced ? 0 : shown ? FADE_IN : FADE_OUT,
       transitionDelay: reduced || !shown ? 0 : FADE_IN_DELAY,
     }) as const;
-  // Uzun ad, altındaki yolculuk silinince ikinci satıra iner; anahtar yukarı çekilince tek satıra yayılır.
-  const [oneLine, setOneLine] = useState(active);
-  useEffect(() => {
-    const id = setTimeout(
-      () => setOneLine(active),
-      reduced ? 0 : active ? FADE_IN_DELAY - 20 : FADE_OUT + 20,
-    );
-    return () => clearTimeout(id);
-  }, [active, reduced]);
   const hidden = (shown: boolean) =>
     ({
       accessibilityElementsHidden: !shown,
@@ -203,8 +197,8 @@ function TicketFace(props: FaceProps) {
       >
         <Mono>{cut}</Mono>
         <Title
-          style={[styles.name, { width: (oneLine ? width : width - STUB_WIDTH) - PADDING * 2 }]}
-          numberOfLines={oneLine ? 1 : 2}
+          style={[styles.name, { width: width - STUB_WIDTH - PADDING * 2, fontSize: nameSize(alarm.name) }]}
+          numberOfLines={1}
         >
           {alarm.name}
         </Title>
@@ -394,7 +388,7 @@ const styles = StyleSheet.create({
   ticket: { borderRadius: 14, overflow: 'hidden' },
   press: { position: 'absolute', left: 0, top: 0 },
   info: { height: '100%', paddingVertical: 14, paddingHorizontal: PADDING },
-  name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, marginTop: 11 },
+  name: { fontFamily: fonts.bold, lineHeight: 27, letterSpacing: -0.3, marginTop: 11 },
   // Her parçanın yeri biletin üstüne göre sabit: bilet kısalırken içindekiler kaymaz.
   facts: {
     position: 'absolute',
