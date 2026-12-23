@@ -9,14 +9,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import * as Location from 'expo-location';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
 import { activeFirst, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
@@ -24,16 +17,7 @@ import { requestLocationPermissions, syncTracking } from '../tracking';
 import { triggerAlarm } from '../alarm';
 import { IS_EXPO_GO, type Settings } from '../settings';
 import { colors, fonts } from '../theme';
-import {
-  easeOut,
-  PRINT_DELAY,
-  PRINT_MS,
-  PRINT_STEPS,
-  PULL_CURVE,
-  PULL_MS,
-  springy,
-  useSequence,
-} from '../motion';
+import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
 import { OpeningScene } from '../components/Opening';
 import Ticket, { SORT_MS, TICKET_MARGIN, useRowPosition, type TicketEffect } from '../components/Ticket';
@@ -48,6 +32,8 @@ type Props = {
   onChangeSettings: (s: Settings) => void;
   /** Harita ekranı üstteyken liste aşağıda, ekranın dışında durur. */
   away: boolean;
+  /** 1 iken liste yerinde, 0 iken ekranın altında. Harita ekranı yönetir. */
+  slide: SharedValue<number>;
   event: ListEvent | null;
   /** Uygulama yeni açıldıysa rota ve pin hareketini oynatır. */
   opening: boolean;
@@ -70,16 +56,11 @@ const UNDO_IN = {
 /** Listenin üstündeki başlığın yüksekliği. */
 const HEADER = 56;
 
-const printing = () =>
-  PRINT_STEPS.slice(1).map(([time, k], i) =>
-    withTiming(k, { duration: (time - PRINT_STEPS[i][0]) * PRINT_MS, easing: Easing.linear }),
-  );
-
 const sameOrder = (a: Alarm[], b: Alarm[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const byId = (a: Alarm, b: Alarm) => (a.id < b.id ? -1 : 1);
 
 export default function AlarmListScreen(props: Props) {
-  const { settings, onChangeSettings, away, event, opening, onNew, onEdit, onTestRing } = props;
+  const { settings, onChangeSettings, away, slide, event, opening, onNew, onEdit, onTestRing } = props;
   const insets = useSafeAreaInsets();
   const { after, reduced } = useSequence();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -104,18 +85,12 @@ export default function AlarmListScreen(props: Props) {
   const bottomSpace = Math.max(insets.bottom, 16) + 8;
 
   const awayRef = useRef(away);
-  /** Yarıktan inen biletin henüz görünmeyen kısmı (0-1). 1 iken liste yerindedir. */
-  const hidden = useSharedValue(1);
   useEffect(() => {
-    if (awayRef.current === away) return;
     awayRef.current = away;
-    if (reduced) hidden.value = away ? 0 : 1;
-    else if (away) hidden.value = withDelay(PRINT_DELAY, withSequence(...printing()));
-    else hidden.value = withTiming(1, { duration: PULL_MS, easing: Easing.bezier(...PULL_CURVE) });
-  }, [away, reduced, hidden]);
-  // İnen biletin alt kenarı listeye değince onu önüne katıp aşağı iter.
+  }, [away]);
+  // İnen bilet alta varınca liste tam ekranın altında kalır; hep onun önünden gider.
   const pushed = useAnimatedStyle(() => ({
-    transform: [{ translateY: Math.max(0, screen.height * (1 - hidden.value) - insets.top - HEADER) }],
+    transform: [{ translateY: (screen.height - insets.top - HEADER) * (1 - slide.value) }],
   }));
 
   /** Listeyi yeniler; sırası değişen biletler yeni yerine kayarak gider. */

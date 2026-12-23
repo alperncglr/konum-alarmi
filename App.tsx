@@ -3,6 +3,7 @@ import { AppState, Keyboard, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as Notifications from 'expo-notifications';
 import { BricolageGrotesque_500Medium } from '@expo-google-fonts/bricolage-grotesque/500Medium';
@@ -79,6 +80,7 @@ export default function App() {
     await syncTracking().catch(() => {});
   };
 
+  const slide = useSharedValue(1);
   const openMap = (editing: Alarm | null) => {
     if (map) return;
     setMap({ editing });
@@ -99,6 +101,7 @@ export default function App() {
             settings={settings}
             onChangeSettings={changeSettings}
             away={listAway}
+            slide={slide}
             event={event}
             opening={opening}
             onNew={() => openMap(null)}
@@ -110,6 +113,7 @@ export default function App() {
           <View style={styles.map} pointerEvents="box-none">
             <MapScreen
               editing={map.editing}
+              slide={slide}
               onSaved={(alarm) => {
                 setListAway(false);
                 setEvent({ id: alarm.id, type: map.editing ? 'edited' : 'created', at: Date.now() });

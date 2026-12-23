@@ -13,7 +13,12 @@ import {
 import MapView, { Circle, Marker, type LatLng } from 'react-native-maps';
 import Slider from '@react-native-community/slider';
 import * as Location from 'expo-location';
-import Animated, { cubicBezier, type CSSAnimationKeyframes } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type CSSAnimationKeyframes,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { formatDistance } from '../geo';
@@ -24,11 +29,9 @@ import { colors, fonts } from '../theme';
 import {
   easeIn,
   easeOut,
-  PRINT_DELAY,
-  PRINT_MS,
-  PRINT_STEPS,
-  PULL_CURVE,
-  PULL_MS,
+  SLIDE_MS,
+  slideDown,
+  slideUp,
   springy,
   useSequence,
   useSpringNumber,
@@ -41,10 +44,15 @@ const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
 const PRESETS = [50, 100, 200, 500, 1000];
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 3000;
+/** Harita hazır olduğunu bildirmezse iniş en geç bu kadar sonra başlar. */
+const MAP_WAIT_MS = 200;
+const OPEN_MS = MAP_WAIT_MS + SLIDE_MS;
 /** Kaydırıcı metre metre akar, bilete 10 metrelik adımlar yazılır. */
 const roundRadius = (r: number) => Math.round(r / 10) * 10;
 
 type Props = {
+  /** Listenin yeri: bilet inerken liste aşağı kayar, dönerken geri çıkar. */
+  slide: SharedValue<number>;
   editing: Alarm | null;
   /** Bilet kesildi, liste geri gelebilir. Bu ekran bir süre daha görünür kalır. */
   onSaved: (alarm: Alarm) => void;
@@ -131,7 +139,7 @@ function Scissors({ width }: { width: number }) {
   );
 }
 
-export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Props) {
+export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed }: Props) {
   const mapRef = useRef<MapView>(null);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -159,6 +167,24 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
   const live = useLiveCircle(mapRef);
   const circle = useSpringNumber(drawn, reduced || sliding || usesLiveCircle);
 
+  /** Biletin yukarıda, ekranın dışında kalan kısmı (0-1). */
+  const paper = useSharedValue(1);
+  const started = useRef(false);
+  /** Harita kurulurken telefon bir an takılır; iniş, harita hazır olunca başlar. */
+  const start = useCallback(() => {
+    if (started.current) return;
+    started.current = true;
+    paper.value = reduced ? 0 : slideDown();
+    slide.value = reduced ? 0 : slideDown();
+  }, [paper, slide, reduced]);
+  const returnList = () => {
+    slide.value = reduced ? 1 : slideUp();
+  };
+  useEffect(() => {
+    const id = setTimeout(start, MAP_WAIT_MS);
+    return () => clearTimeout(id);
+  }, [start]);
+
   useEffect(() => {
     const id = requestAnimationFrame(() => setPhase((p) => (p === 'enter' ? 'open' : p)));
     return () => cancelAnimationFrame(id);
@@ -166,19 +192,22 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
 
   // Pin hareketi bitince işaretin sürekli yeniden çizilmesini durdur (Android'de pahalı).
   useEffect(() => {
-    const id = setTimeout(() => setPinMoving(false), pinKey === 0 ? PRINT_MS + 900 : 900);
+    const id = setTimeout(() => setPinMoving(false), pinKey === 0 ? OPEN_MS + 900 : 900);
     return () => clearTimeout(id);
   }, [pinKey]);
 
   // Düzenlemiyorsak haritayı kullanıcının konumuna getir.
   useEffect(() => {
     if (editing) return;
+    const opened = new Promise((resolve) => setTimeout(resolve, OPEN_MS));
     (async () => {
       const { granted } = await Location.requestForegroundPermissionsAsync();
       if (!granted) return;
       const pos =
         (await Location.getLastKnownPositionAsync()) ??
         (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+      // İniş sürerken harita da kayarsa takılır.
+      await opened;
       mapRef.current?.animateToRegion(
         {
           latitude: pos.coords.latitude,
@@ -294,7 +323,10 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
     setPhase('cut');
     after(620, () => setPhase('split'));
     after(900, () => setPhase('fly'));
-    after(1200, () => onSaved(alarm));
+    after(1200, () => {
+      returnList();
+      onSaved(alarm);
+    });
     after(1500, () => {
       onClosed();
       done();
@@ -345,19 +377,14 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
     if (saving || phase === 'leave') return;
     Keyboard.dismiss();
     setPhase('leave');
+    started.current = true;
+    paper.value = reduced ? 1 : slideUp();
+    returnList();
     onCancel();
     after(480, onClosed);
   };
 
-  // Bilet, üstteki yarıktan yazıcıdan çıkar gibi duraklayarak iner.
-  const print = useMemo(
-    () =>
-      Object.fromEntries(
-        PRINT_STEPS.map(([time, k]) => [`${time * 100}%`, { transform: [{ translateY: -height * k }] }]),
-      ),
-    [height],
-  );
-
+  const descend = useAnimatedStyle(() => ({ transform: [{ translateY: -height * paper.value }] }));
   const paperWidth = width - 32;
   const shown = phase !== 'enter' && phase !== 'leave' && phase !== 'fly';
   const apart = phase === 'split' || phase === 'fly';
@@ -401,26 +428,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
         enabled={naming}
         keyboardVerticalOffset={insets.top + 54}
       >
-        <Animated.View
-          style={[
-            styles.paper,
-            { marginBottom: Math.max(insets.bottom, 12) + 4 },
-            {
-              transform: [{ translateY: phase === 'leave' ? -height : 0 }],
-              transitionProperty: 'transform',
-              transitionDuration: reduced ? 0 : PULL_MS,
-              transitionTimingFunction: cubicBezier(...PULL_CURVE),
-            },
-            !reduced &&
-              phase !== 'leave' && {
-                animationName: print,
-                animationDuration: PRINT_MS,
-                animationDelay: PRINT_DELAY,
-                animationFillMode: 'backwards',
-                animationTimingFunction: 'linear',
-              },
-          ]}
-        >
+        <Animated.View style={[styles.paper, { marginBottom: Math.max(insets.bottom, 12) + 4 }, descend]}>
           <Animated.View
             style={[
               styles.mapPiece,
@@ -441,6 +449,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                 latitudeDelta: point ? 0.01 : 0.2,
                 longitudeDelta: point ? 0.01 : 0.2,
               }}
+              onMapReady={() => requestAnimationFrame(start)}
               showsUserLocation
               showsMyLocationButton={false}
               onPress={onMapPress}
@@ -483,7 +492,7 @@ export default function MapScreen({ editing, onSaved, onCancel, onClosed }: Prop
                       !reduced && {
                         animationName: pinDrop,
                         animationDuration: 600,
-                        animationDelay: pinKey === 0 ? PRINT_MS - 100 : 0,
+                        animationDelay: pinKey === 0 ? OPEN_MS : 0,
                         animationFillMode: 'backwards',
                         animationTimingFunction: easeOut,
                       },
