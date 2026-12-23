@@ -21,24 +21,29 @@ type Props = {
   onClosed: () => void;
 };
 
-const TOOTH = 8;
+/** Koçan çizgisindeki deliklerin yarıçapı ve arası. */
+const HOLE = 4.5;
+const HOLE_GAP = 17;
 const STUB_HEIGHT = 164;
 /** Koçan bu kadar aşağı çekilip bırakılınca kopar. */
 const PULL = 45;
-const DOT_GAP = 16;
 
-/** Alt ya da üst kenarı testere dişli bilet parçası. İki parça birbirine geçer. */
-function zigzagPath(w: number, h: number, r: number, edge: 'top' | 'bottom') {
-  const n = 34;
-  const x = (i: number) => (w * i) / n;
+/**
+ * Deliklerin ortasından yırtılan bilet parçası: kenarında yarım yuvarlaklar kalır. İki parça bitişikken
+ * yarımlar birleşip delik olur.
+ */
+function tornPath(w: number, h: number, r: number, edge: 'top' | 'bottom') {
+  const n = Math.floor(w / HOLE_GAP);
+  const gap = w / n;
+  const hole = `a${HOLE} ${HOLE} 0 0`;
   if (edge === 'bottom') {
-    let d = `M0 ${r}Q0 0 ${r} 0H${w - r}Q${w} 0 ${w} ${r}`;
-    for (let i = n; i >= 0; i--) d += `L${x(i)} ${i % 2 ? h : h - TOOTH}`;
-    return `${d}Z`;
+    let d = `M0 ${r}Q0 0 ${r} 0H${w - r}Q${w} 0 ${w} ${r}V${h}`;
+    for (let i = n - 1; i >= 0; i--) d += `H${(i + 0.5) * gap + HOLE}${hole} 0 ${-HOLE * 2} 0`;
+    return `${d}H0Z`;
   }
-  let d = `M0 0`;
-  for (let i = 0; i <= n; i++) d += `L${x(i)} ${i % 2 ? TOOTH : 0}`;
-  return `${d}V${h - r}Q${w} ${h} ${w - r} ${h}H${r}Q0 ${h} 0 ${h - r}Z`;
+  let d = 'M0 0';
+  for (let i = 0; i < n; i++) d += `H${(i + 0.5) * gap - HOLE}${hole} 0 ${HOLE * 2} 0`;
+  return `${d}H${w}V${h - r}Q${w} ${h} ${w - r} ${h}H${r}Q0 ${h} 0 ${h - r}Z`;
 }
 
 const letterIn = {
@@ -136,14 +141,12 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
     transform: [{ translateY: pull.value }, { rotate: `${Math.min(pull.value, 90) * 0.04}deg` }],
   }));
 
-  const seam = useAnimatedStyle(() => ({ opacity: pull.value > 1 ? 0 : 1 }));
-
   const cardWidth = Math.min(width - 56, 360);
   const top = insets.top + 118;
   const letter = Math.min(62, (width - 32) / 5.6);
   const cardHeight = Math.max(210, Math.min(346, height - top - STUB_HEIGHT - insets.bottom - 40));
-  const cardPath = useMemo(() => zigzagPath(cardWidth, cardHeight, 18, 'bottom'), [cardWidth, cardHeight]);
-  const stubPath = useMemo(() => zigzagPath(cardWidth, STUB_HEIGHT, 18, 'top'), [cardWidth]);
+  const cardPath = useMemo(() => tornPath(cardWidth, cardHeight, 18, 'bottom'), [cardWidth, cardHeight]);
+  const stubPath = useMemo(() => tornPath(cardWidth, STUB_HEIGHT, 18, 'top'), [cardWidth]);
 
   // Kırmızı zemin, listedeki "Alarmı dene" tuşunun olduğu yerden daire olarak açılır.
   const radius = Math.hypot(width, height);
@@ -304,7 +307,7 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
               </Animated.View>
             </Animated.View>
 
-            <View style={{ marginTop: 2 - TOOTH }}>
+            <View style={{ marginTop: -1 }}>
               <GestureDetector gesture={pan}>
                 <Animated.View style={pulled}>
                   <Animated.View
@@ -337,14 +340,6 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
                   </Animated.View>
                 </Animated.View>
               </GestureDetector>
-              {!gone && (
-                // Koçan yerindeyken dişler görünmez, yalnızca delikler; çekilince dişler ortaya çıkar.
-                <Animated.View style={[styles.seam, seam]} pointerEvents="none">
-                  {Array.from({ length: Math.floor(cardWidth / DOT_GAP) }, (_, i) => (
-                    <View key={i} style={styles.dot} />
-                  ))}
-                </Animated.View>
-              )}
               {gone &&
                 !reduced &&
                 SCRAPS.filter((s) => s.left < cardWidth - 20).map((s) => (
@@ -391,21 +386,9 @@ const styles = StyleSheet.create({
   name: { fontFamily: fonts.black, fontSize: 46, lineHeight: 50, letterSpacing: -1.6, marginTop: 6 },
   distance: { fontSize: 22, lineHeight: 28, marginTop: 6 },
   bridge: { position: 'absolute', right: 0, bottom: 6 },
-  seam: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: -4,
-    height: TOOTH + 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-evenly',
-    backgroundColor: colors.ticket,
-  },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.alarm },
   stopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stamp: { position: 'absolute', left: 18, bottom: 26, transform: [{ scale: 1 }, { rotate: '-14deg' }] },
-  stub: { flex: 1, paddingTop: TOOTH, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  stub: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
   hint: { fontFamily: fonts.regular, fontSize: 16 },
   stopText: { fontFamily: fonts.black, fontSize: 29, letterSpacing: -0.6 },
 });
