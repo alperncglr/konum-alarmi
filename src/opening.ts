@@ -33,11 +33,10 @@ export function animation(steps: Step[]) {
   };
 }
 
-/**
- * Arka plandan dönünce açılışın yalnızca sonu oynar: pin zıplayıp gider, daire büyür, ögeler gelir.
- * Aynı hareketler, rota atlanacak kadar öne alınmıştır.
- */
-const SKIPPED = ROUTE_END + 0.85;
+/** Arka plandan dönünce beklemeden pin gider, daire büyür ve ögeler tam açılıştaki gibi gelir. */
+const BACK_START = 0.02;
+const BACK_END = 0.38;
+const BACK_PIN = 0.16;
 
 /** Listenin `i`. ögesinin, daire ekranı kapladıktan sonra yerinde zıplayarak gelişi. */
 export function popIn(i: number, short = false) {
@@ -47,7 +46,7 @@ export function popIn(i: number, short = false) {
       to: { opacity: 1, transform: [{ scale: 1 }] },
     } as CSSAnimationKeyframes,
     animationDuration: `${POP}s` as const,
-    animationDelay: `${COVER_END - (short ? SKIPPED : 0) + i * POP_GAP}s` as const,
+    animationDelay: `${(short ? BACK_END : COVER_END) + i * POP_GAP}s` as const,
     animationTimingFunction: springy,
     animationFillMode: 'both' as const,
   };
@@ -57,7 +56,7 @@ export type Entrance = ReturnType<typeof popIn>;
 
 /** `items` öge zıplayınca açılışın bittiği an (ms). */
 export const openingEnd = (items: number, short = false) =>
-  (COVER_END - (short ? SKIPPED : 0) + items * POP_GAP + POP) * 1000;
+  ((short ? BACK_END : COVER_END) + items * POP_GAP + POP) * 1000;
 
 type Point = { x: number; y: number };
 
@@ -102,13 +101,6 @@ const pinAway = (height: number) => (-300 * height) / 844;
 const pinAt = (translateY: number, scaleX = 1, scaleY = 1) => ({
   transform: [{ translateY }, { scaleX }, { scaleY }],
 });
-/** Pin çöküp yukarı fırlar, daire onun kalktığı yerden büyür. */
-const pinLeaves = (height: number, skipped = 0): Step[] => [
-  [ROUTE_END + 0.95 - skipped, pinAt(0), springy],
-  [ROUTE_END + 1.09 - skipped, pinAt(0, 1.2, 0.75), easeIn],
-  [ROUTE_END + 1.27 - skipped, pinAt(pinAway(height))],
-];
-
 /** Pinin değdiği noktadan büyüyüp ekranı kaplayan daire. */
 function coverScene(width: number, height: number, start: number, end: number) {
   const target = { x: width / 2, y: (236 * height) / 844 };
@@ -129,8 +121,11 @@ function coverScene(width: number, height: number, start: number, end: number) {
 }
 
 export const returnScene = (width: number, height: number) => ({
-  ...coverScene(width, height, COVER_START - SKIPPED, COVER_END - SKIPPED),
-  pin: animation([[0, pinAt(0)], ...pinLeaves(height, SKIPPED)]),
+  ...coverScene(width, height, BACK_START, BACK_END),
+  pin: animation([
+    [0, pinAt(0), easeIn],
+    [BACK_PIN, pinAt(pinAway(height))],
+  ]),
 });
 
 export function openingScene(width: number, height: number) {
@@ -207,7 +202,9 @@ export function openingScene(width: number, height: number) {
     [ROUTE_END + 0.4, pinAt(0)],
     [ROUTE_END + 0.46, pinAt(0, 1.1, 0.9)],
     [ROUTE_END + 0.55, pinAt(0)],
-    ...pinLeaves(height),
+    [ROUTE_END + 0.95, pinAt(0), springy],
+    [ROUTE_END + 1.09, pinAt(0, 1.2, 0.75), easeIn],
+    [ROUTE_END + 1.27, pinAt(away)],
   ]);
 
   const ring = (from: number) =>

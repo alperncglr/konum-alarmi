@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import {
   AppState,
   BackHandler,
@@ -7,10 +7,10 @@ import {
   useWindowDimensions,
   View,
   type ViewInstance,
-  type ViewStyle,
 } from 'react-native';
-import Animated, { useReducedMotion, type CSSStyle } from 'react-native-reanimated';
+import Animated, { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { easeOut } from '../motion';
 import { colors, fonts } from '../theme';
 import { CLOSED_TICKET, onMap, SPOTS, spots, type TourStep } from '../tour';
@@ -33,6 +33,17 @@ const cardIn = {
   animationTimingFunction: easeOut,
 } as const;
 
+const FADE_MS = 240;
+const fade = (from: number, to: number) =>
+  ({
+    animationName: { from: { opacity: from }, to: { opacity: to } },
+    animationDuration: FADE_MS,
+    animationTimingFunction: 'linear',
+    animationFillMode: 'both',
+  }) as const;
+const fadeIn = fade(0, 1);
+const fadeOut = fade(1, 0);
+
 /** İçine konduğu öğeyi turda aydınlanabilir yapar. */
 export function TourSpot({ step }: { step: TourStep }) {
   const ref = useCallback(
@@ -48,7 +59,38 @@ export function TourSpot({ step }: { step: TourStep }) {
   return <View ref={ref} collapsable={false} pointerEvents="none" style={StyleSheet.absoluteFill} />;
 }
 
-type Rect = { x: number; y: number; width: number; height: number };
+type Hole = { x: number; y: number; width: number; height: number; radius: number; index: number };
+
+const roundedRect = ({ x, y, width: w, height: h, radius: r }: Hole) =>
+  `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}` +
+  `h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+
+/**
+ * Bir adımın karartması. Bir kez çizilir, adım değişince yalnızca saydamlığı oynar: ekran boyu bir şekli
+ * her karede yeniden çizmek telefonu kastırır.
+ */
+const Shade = memo(function Shade({ hole, leaving }: { hole: Hole | null; leaving: boolean }) {
+  const { width, height } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  if (reduced && leaving) return null;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        !hole && { backgroundColor: DIM },
+        !reduced && (leaving ? fadeOut : fadeIn),
+      ]}
+    >
+      {hole && (
+        <Svg width={width} height={height}>
+          <Path d={`M0 0H${width}V${height}H0z${roundedRect(hole)}`} fill={DIM} fillRule="evenodd" />
+          <Path d={roundedRect(hole)} fill="none" stroke={colors.white} strokeWidth={3} />
+        </Svg>
+      )}
+    </Animated.View>
+  );
+});
 
 type Props = {
   steps: TourStep[];
@@ -64,7 +106,11 @@ export default function Tour({ steps, activeTicket, onStep, onEnd }: Props) {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [index, setIndex] = useState(0);
-  const [hole, setHole] = useState<(Rect & { radius: number; index: number }) | null>(null);
+  // Sondaki şimdiki karartma, varsa önceki de altında silinir.
+  const [shades, setShades] = useState<{ id: number; hole: Hole | null }[]>([{ id: 0, hole: null }]);
+  const setHole = (hole: Hole | null) =>
+    setShades((all) => [all[all.length - 1], { id: all[all.length - 1].id + 1, hole }]);
+  const { hole } = shades[shades.length - 1];
   const step = steps[index];
   const last = index === steps.length - 1;
   const entersMap = onMap(step) && (index === 0 || !onMap(steps[index - 1]));
@@ -122,56 +168,15 @@ export default function Tour({ steps, activeTicket, onStep, onEnd }: Props) {
     else setIndex(index + 1);
   };
 
-  const border = Math.max(screen.width, screen.height);
   const bottom = hole ? hole.y + hole.height + 12 : 0;
   const below = !!hole && bottom + CARD_SPACE < screen.height - insets.bottom;
   const { title, text } = step === 'ticket' && !activeTicket ? CLOSED_TICKET : SPOTS[step];
-  const glide: CSSStyle<ViewStyle> = {
-    transitionProperty: ['left', 'top', 'width', 'height', 'borderRadius'],
-    transitionDuration: reduced ? 0 : 400,
-    transitionTimingFunction: easeOut,
-  };
-
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={onEnd}>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={next} />
-      {!hole ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: DIM }]} pointerEvents="none" />
-      ) : (
-        <View style={styles.clip} pointerEvents="none">
-          {/* Ortası boş, kenarı ekrandan geniş çerçeve: karartmadaki delik. */}
-          <Animated.View
-            style={[
-              styles.frame,
-              {
-                left: hole.x - border,
-                top: hole.y - border,
-                width: hole.width + border * 2,
-                height: hole.height + border * 2,
-                borderWidth: border,
-                borderRadius: border + hole.radius,
-                borderColor: DIM,
-              },
-              glide,
-            ]}
-          />
-          <Animated.View
-            style={[
-              styles.frame,
-              {
-                left: hole.x - 3,
-                top: hole.y - 3,
-                width: hole.width + 6,
-                height: hole.height + 6,
-                borderWidth: 3,
-                borderRadius: hole.radius + 3,
-                borderColor: colors.white,
-              },
-              glide,
-            ]}
-          />
-        </View>
-      )}
+      {shades.map((shade, i) => (
+        <Shade key={shade.id} hole={shade.hole} leaving={i < shades.length - 1} />
+      ))}
       {hole && ready && (
         <Animated.View
           key={index}
@@ -206,8 +211,6 @@ export default function Tour({ steps, activeTicket, onStep, onEnd }: Props) {
 }
 
 const styles = StyleSheet.create({
-  clip: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
-  frame: { position: 'absolute' },
   card: {
     position: 'absolute',
     left: MARGIN,
