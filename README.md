@@ -10,7 +10,7 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 - Arka planda konum takibi (telefon kilitliyken de çalışır)
 - Çembere girince: tam ekran bilet, döngüde çalan ses, titreşim, ekranı uyanık tutma
 - Uygulama askıdaysa: alarm kanalı üzerinden 30 sn arayla tekrar eden sesli bildirimler
-- Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sağa kaydırıp yıldızla ya da sil (geri alınabilir), canlı uzaklık
+- Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, ••• menüsünden ya da sağa kaydırarak yıldızla, sil (geri alınabilir), canlı uzaklık
 - Geçerli bilette kalan uzaklık ve hedefe yaklaştıkça yolda ilerleyen otobüs; "Yolculuğu dene" bunu yola
   çıkmadan gösterir, sonunda alarmı da çalar
 - "Alarmı dene" tuşu ile alarmı anında test etme
@@ -21,12 +21,17 @@ Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
 Uygulama açılırken küçük bir bilet rotayı izler, sonuna pin düşer, oradan büyüyen daire ekranı kaplar
 ve listenin ögeleri tek tek zıplayarak gelir. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
+Uygulama kapanmadan arka plandan dönülürse yalnızca pin ve daireden oluşan kısa açılış oynar.
 
 Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
 koçana dokunarak ya da onu aşağı çekerek durdurulur. Bilet sağa kaydırılınca Sil ve Yıldızla açılır, daha çok çekilince yırtılır. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
 azalt" açıksa kapanır.
 
 ## Demo modu
+
+Demo modu anahtarı ve "Yolculuğu dene" yalnızca deneme sürümlerinde görünür. Mağaza sürümü
+`EXPO_PUBLIC_STORE=1` ile derlenir (`eas.json` içindeki `production`) ve ikisi de gizlenir. Mağaza sürümüne
+güncelleme yollarken de aynı değişken verilmelidir.
 
 Bilet listesinin altındaki anahtar. Açıkken konum sadece uygulama ekranı açıkken takip
 edilir, arka plan izni istenmez ve ekran kendiliğinden kapanmaz. Expo Go arka plan konumunu

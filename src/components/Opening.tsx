@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { colors, fonts } from '../theme';
-import { openingScene } from '../opening';
+import { openingScene, returnScene } from '../opening';
 import { Pin, PIN_HEIGHT, PIN_WIDTH, Title } from './ui';
 
 const RING = 240;
@@ -117,7 +117,48 @@ export function OpeningScene({ width, height }: { width: number; height: number 
   );
 }
 
+/**
+ * Arka plandan dönünce oynayan kısa açılış. `playing` değilken pin öylece durur: uygulama arkaya
+ * geçerken çizilir, dönünce liste bir an görünüp kaybolmaz.
+ */
+export function ReturnScene({ width, height, playing }: { width: number; height: number; playing: boolean }) {
+  const s = useMemo(() => returnScene(width, height), [width, height]);
+  const pin = (96 / PIN_WIDTH) * (width / 390);
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, styles.scene, styles.above, playing && s.scene]}
+    >
+      {playing && (
+        <Animated.View
+          style={[
+            styles.cover,
+            {
+              left: s.target.x - s.radius,
+              top: s.target.y - s.radius,
+              width: s.radius * 2,
+              height: s.radius * 2,
+              borderRadius: s.radius,
+            },
+            s.cover,
+          ]}
+        />
+      )}
+      <View
+        style={{
+          position: 'absolute',
+          left: s.target.x - (PIN_WIDTH * pin) / 2,
+          top: s.target.y - PIN_HEIGHT * pin * 0.965,
+        }}
+      >
+        <Pin scale={pin} />
+      </View>
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
+  above: { zIndex: 3 },
   scene: { backgroundColor: colors.ticket, overflow: 'hidden' },
   ring: {
     position: 'absolute',

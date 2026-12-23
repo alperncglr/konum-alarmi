@@ -14,9 +14,16 @@ export type Settings = {
 /** Expo Go'da arka plan konum takibi mümkün değil. */
 export const IS_EXPO_GO = isRunningInExpoGo();
 
+/**
+ * Mağazaya giden sürüm. Yolculuk denemesi ve Demo modu yalnızca bizim denediğimiz sürümlerde görünür.
+ * `eas.json` içindeki `production` bunu açar.
+ */
+export const STORE_BUILD = process.env.EXPO_PUBLIC_STORE === '1';
+
 const DEFAULTS: Settings = { demoMode: IS_EXPO_GO };
 
 export async function getSettings(): Promise<Settings> {
+  if (STORE_BUILD) return { demoMode: false };
   const raw = await AsyncStorage.getItem(SETTINGS_KEY);
   const saved = raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) } : DEFAULTS;
   return IS_EXPO_GO ? { ...saved, demoMode: true } : saved;

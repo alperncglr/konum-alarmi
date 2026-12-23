@@ -31,11 +31,11 @@ import {
   warnMissing,
   type MissingPermission,
 } from '../permissions';
-import { IS_EXPO_GO, type Settings } from '../settings';
+import { IS_EXPO_GO, STORE_BUILD, type Settings } from '../settings';
 import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
-import { OpeningScene } from '../components/Opening';
+import { OpeningScene, ReturnScene } from '../components/Opening';
 import Ticket, {
   rowTops,
   SORT_MS,
@@ -43,7 +43,8 @@ import Ticket, {
   useRowPosition,
   type TicketEffect,
 } from '../components/Ticket';
-import { openingEnd, popIn } from '../opening';
+import TicketMenu, { type Anchor } from '../components/TicketMenu';
+import { openingEnd, popIn, SHORT_MS } from '../opening';
 import type { Alarm } from '../types';
 
 /** Başka bir ekrandan dönüldüğünde listede oynatılacak hareket. */
@@ -97,6 +98,10 @@ export default function AlarmListScreen(props: Props) {
   const shown = useRef<Alarm[]>([]);
   /** Sil ve Yıldızla düğmeleri açık duran bilet. */
   const [openId, setOpenId] = useState<string | null>(null);
+  /** ••• menüsü açık bilet ve düğmesinin yeri. */
+  const [menu, setMenu] = useState<{ id: string; anchor: Anchor } | null>(null);
+  const [tearingId, setTearingId] = useState<string | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   const [undo, setUndo] = useState<{ alarm: Alarm; index: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** Yolculuğu denenen bilet. */
@@ -111,7 +116,10 @@ export default function AlarmListScreen(props: Props) {
     setFits(heights.current.content <= heights.current.view);
   };
   // Açılış: kayıtlı biletler okununca oynar, kaç öge zıplayacağı böylece bilinir.
-  const [phase, setPhase] = useState<'wait' | 'play' | 'done'>(opening && !reduced ? 'wait' : 'done');
+  // Uygulama arkadayken 'away', dönünce kısa açılış 'back'.
+  const [phase, setPhase] = useState<'wait' | 'play' | 'away' | 'back' | 'done'>(
+    opening && !reduced ? 'wait' : 'done',
+  );
   const bottomSpace = Math.max(insets.bottom, 16) + 8;
 
   const awayRef = useRef(away);
@@ -146,10 +154,23 @@ export default function AlarmListScreen(props: Props) {
   }, [refresh]);
 
   useEffect(() => {
-    if (phase !== 'play') return;
-    const id = setTimeout(() => setPhase('done'), openingEnd(MAX_POPS + 5));
+    if (phase !== 'play' && phase !== 'back') return;
+    const id = setTimeout(() => setPhase('done'), phase === 'back' ? SHORT_MS : openingEnd(MAX_POPS + 5));
     return () => clearTimeout(id);
   }, [phase]);
+
+  // Uygulama kapanmadan arkaya geçtiyse dönünce kısa açılış oynar. Harita açıkken kaldığı yerden sürer.
+  useEffect(() => {
+    if (reduced) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && !awayRef.current) {
+        setMenu(null);
+        setPreviewId(null);
+        setPhase('away');
+      } else if (state === 'active') setPhase((p) => (p === 'away' ? 'back' : p));
+    });
+    return () => sub.remove();
+  }, [reduced]);
 
   useEffect(() => {
     if (!undo) return;
@@ -160,6 +181,7 @@ export default function AlarmListScreen(props: Props) {
   useEffect(() => {
     if (!away) return;
     setOpenId(null);
+    setMenu(null);
     setUndo(null);
     setNotice(null);
     setPreviewId(null);
@@ -279,6 +301,7 @@ export default function AlarmListScreen(props: Props) {
     const next = await deleteAlarm(alarm.id);
     show(next);
     setOpenId(null);
+    setTearingId(null);
     setUndo({ alarm, index });
     await syncTracking();
   };
@@ -323,11 +346,12 @@ export default function AlarmListScreen(props: Props) {
   const rowsHeight = useAnimatedStyle(() => ({ height: Math.max(0, rowsEnd.value) }));
   // Görünümler hep aynı düzende çizilir, sırayı `index` belirler: yer değiştirirken yeniden kurulmazlar.
   const rows = alarms.map((alarm, i) => ({ alarm, i })).sort((a, b) => byId(a.alarm, b.alarm));
+  const menuAlarm = menu && alarms.find((a) => a.id === menu.id);
   const demo = settings?.demoMode ?? false;
   // Biletlerden biri açıkken başka bir yere dokunmak yalnızca onu kapatır.
   const closing = (action: () => void) => (openId ? setOpenId(null) : action());
   const pops = Math.min(Math.max(alarms.length, 1), MAX_POPS);
-  const pop = (i: number) => (phase === 'play' ? popIn(i) : undefined);
+  const pop = (i: number) => (phase === 'play' || phase === 'back' ? popIn(i, phase === 'back') : undefined);
   const fade = {
     opacity: away ? 0 : 1,
     transitionProperty: ['opacity', 'transform'],
@@ -399,6 +423,8 @@ export default function AlarmListScreen(props: Props) {
                 entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
                 open={openId === alarm.id}
                 onOpenChange={(open) => setOpenId((id) => (open ? alarm.id : id === alarm.id ? null : id))}
+                onMenu={(anchor) => closing(() => setMenu({ id: alarm.id, anchor }))}
+                tearing={tearingId === alarm.id}
                 onPress={() => closing(() => onEdit(alarm))}
                 onToggle={(v) => closing(() => toggle(alarm, v))}
                 onStar={() => star(alarm)}
@@ -423,27 +449,29 @@ export default function AlarmListScreen(props: Props) {
                     : demo
                       ? 'Takip açık. Uygulamayı açık bırak, ekran kapanmaz.'
                       : 'Takip açık. Telefonu kilitleyip uyuyabilirsin.'}
-                  {' Silmek ya da yıldızlamak için bileti sağa kaydır.'}
+                  {' Silmek ya da yıldızlamak için bileti sağa kaydır ya da ••• düğmesine bas.'}
                 </Title>
               </Animated.View>
             )}
-            <Animated.View style={[styles.demo, pop(3 + pops)]}>
-              <View style={styles.flex}>
-                <Title style={styles.demoTitle}>Demo modu</Title>
-                <Title style={styles.note}>
-                  {IS_EXPO_GO
-                    ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
-                    : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
-                </Title>
-              </View>
-              <Toggle
-                value={demo}
-                label="Demo modu"
-                offColor={colors.switchOffOnBg}
-                disabled={IS_EXPO_GO || !settings}
-                onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
-              />
-            </Animated.View>
+            {!STORE_BUILD && (
+              <Animated.View style={[styles.demo, pop(3 + pops)]}>
+                <View style={styles.flex}>
+                  <Title style={styles.demoTitle}>Demo modu</Title>
+                  <Title style={styles.note}>
+                    {IS_EXPO_GO
+                      ? 'Expo Go’da hep açık. Alarm yalnızca uygulama ekranı açıkken çalışır.'
+                      : 'Yalnızca uygulama açıkken çalışır, arka plan izni istemez.'}
+                  </Title>
+                </View>
+                <Toggle
+                  value={demo}
+                  label="Demo modu"
+                  offColor={colors.switchOffOnBg}
+                  disabled={IS_EXPO_GO || !settings}
+                  onChange={(v) => settings && onChangeSettings({ ...settings, demoMode: v })}
+                />
+              </Animated.View>
+            )}
           </View>
         </ScrollView>
       </Animated.View>
@@ -489,6 +517,28 @@ export default function AlarmListScreen(props: Props) {
         </Animated.View>
       </Animated.View>
 
+      {menuAlarm && menu && (
+        <TicketMenu
+          alarm={menuAlarm}
+          anchor={menu.anchor}
+          onClose={closeMenu}
+          onStar={() => {
+            setMenu(null);
+            star(menuAlarm);
+          }}
+          onEdit={() => {
+            setMenu(null);
+            onEdit(menuAlarm);
+          }}
+          onDelete={() => {
+            setMenu(null);
+            setTearingId(menuAlarm.id);
+          }}
+        />
+      )}
+      {(phase === 'away' || phase === 'back') && (
+        <ReturnScene width={screen.width} height={screen.height} playing={phase === 'back'} />
+      )}
       {phase === 'wait' && <View style={[styles.skip, { backgroundColor: colors.ticket }]} />}
       {phase === 'play' && (
         // Dokununca açılış atlanır.

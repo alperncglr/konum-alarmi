@@ -104,6 +104,8 @@ type Props = {
   /** Listede aynı anda yalnızca bir bilet açık durur. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Menüden silindi: bilet kaydırılmış gibi yırtılıp gider. */
+  tearing: boolean;
   onStar: () => void;
   /** Bilet yırtılıp ekrandan çıktı. */
   onDelete: () => void;
@@ -130,6 +132,7 @@ export default function SwipeToTear(props: Props) {
     starred,
     open,
     onOpenChange,
+    tearing,
     onStar,
     onDelete,
     onLocked,
@@ -252,6 +255,14 @@ export default function SwipeToTear(props: Props) {
       if (done && !thrown.value) throwAway();
     });
   };
+
+  useEffect(() => {
+    if (!tearing) return;
+    setArmed(true);
+    onActiveChange(true);
+    remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tearing]);
 
   useAnimatedReaction(
     () => x.value > TEAR || flight.value > 0,

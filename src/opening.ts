@@ -33,15 +33,20 @@ export function animation(steps: Step[]) {
   };
 }
 
+/** Arka plandan dönünce oynayan kısa açılış: yalnızca pin ve daire. */
+const SHORT_START = 0.12;
+const SHORT_COVER = 0.48;
+const SHORT_POP = 0.32;
+
 /** Listenin `i`. ögesinin, daire ekranı kapladıktan sonra yerinde zıplayarak gelişi. */
-export function popIn(i: number) {
+export function popIn(i: number, short = false) {
   return {
     animationName: {
       from: { opacity: 0, transform: [{ scale: 0.35 }] },
       to: { opacity: 1, transform: [{ scale: 1 }] },
     } as CSSAnimationKeyframes,
-    animationDuration: `${POP}s` as const,
-    animationDelay: `${COVER_END + i * POP_GAP}s` as const,
+    animationDuration: `${short ? SHORT_POP : POP}s` as const,
+    animationDelay: `${short ? SHORT_COVER + i * 0.015 : COVER_END + i * POP_GAP}s` as const,
     animationTimingFunction: springy,
     animationFillMode: 'both' as const,
   };
@@ -51,6 +56,8 @@ export type Entrance = ReturnType<typeof popIn>;
 
 /** `items` öge zıplayınca açılışın bittiği an (ms). */
 export const openingEnd = (items: number) => (COVER_END + items * POP_GAP + POP) * 1000;
+
+export const SHORT_MS = (SHORT_COVER + 10 * 0.015 + SHORT_POP) * 1000;
 
 type Point = { x: number; y: number };
 
@@ -90,6 +97,28 @@ function travelled(t: number) {
   }
   return bezier(0, 0, 1, 1, lo);
 }
+
+/** Pinin değdiği noktadan büyüyüp ekranı kaplayan daire. */
+function coverScene(width: number, height: number, start: number, end: number) {
+  const target = { x: width / 2, y: (236 * height) / 844 };
+  const radius = Math.hypot(Math.max(target.x, width - target.x), Math.max(target.y, height - target.y)) + 8;
+  const cover = animation([
+    [0, { opacity: 0, transform: [{ scale: 0.001 }] }],
+    [start, { opacity: 0, transform: [{ scale: 0.001 }] }],
+    [start + 0.01, { opacity: 1, transform: [{ scale: 0.001 }] }, easeIn],
+    [end, { opacity: 1, transform: [{ scale: 1 }] }],
+  ]);
+  /** Daire ekranı kapladığı an sahne kalkar, altındaki liste görünür. */
+  const scene = animation([
+    [0, { opacity: 1 }],
+    [end, { opacity: 1 }],
+    [end + 0.01, { opacity: 0 }],
+  ]);
+  return { target, radius, cover, scene };
+}
+
+export const returnScene = (width: number, height: number) =>
+  coverScene(width, height, SHORT_START, SHORT_COVER);
 
 export function openingScene(width: number, height: number) {
   const sx = width / 390;
@@ -192,20 +221,7 @@ export function openingScene(width: number, height: number) {
     animationFillMode: 'both' as const,
   });
 
-  const target = { x: 195 * sx, y: 236 * sy };
-  const radius = Math.hypot(Math.max(target.x, width - target.x), Math.max(target.y, height - target.y)) + 8;
-  const cover = animation([
-    [0, { opacity: 0, transform: [{ scale: 0.001 }] }],
-    [COVER_START, { opacity: 0, transform: [{ scale: 0.001 }] }],
-    [COVER_START + 0.01, { opacity: 1, transform: [{ scale: 0.001 }] }, easeIn],
-    [COVER_END, { opacity: 1, transform: [{ scale: 1 }] }],
-  ]);
-  /** Daire ekranı kapladığı an sahne kalkar, altındaki liste görünür. */
-  const scene = animation([
-    [0, { opacity: 1 }],
-    [COVER_END, { opacity: 1 }],
-    [COVER_END + 0.01, { opacity: 0 }],
-  ]);
+  const { target, radius, cover, scene } = coverScene(width, height, COVER_START, COVER_END);
 
   return {
     sx,

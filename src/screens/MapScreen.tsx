@@ -657,7 +657,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                   />
                 </View>
                 <View style={styles.row}>
-                  <Mono style={styles.label}>Ne kadar kala?</Mono>
+                  <Mono style={styles.label}>Alarm çalma mesafesi</Mono>
                   <Animated.View
                     key={presetTaps}
                     style={
@@ -675,7 +675,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                 </View>
                 <Slider
                   style={styles.slider}
-                  accessibilityLabel="Ne kadar kala çalsın"
+                  accessibilityLabel="Alarm çalma mesafesi"
                   minimumValue={MIN_RADIUS}
                   maximumValue={MAX_RADIUS}
                   step={1}

@@ -150,6 +150,8 @@ const ICONS = {
   back: 'M15 5l-7 7 7 7',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   lock: 'M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
   search: 'M16.5 16.5 21 21M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z',
 } as const;
 
@@ -158,11 +160,13 @@ export function Icon({
   size = 22,
   color = colors.ink,
   fill = 'none',
+  weight = 2.4,
 }: {
   name: keyof typeof ICONS;
   size?: number;
   color?: string;
   fill?: string;
+  weight?: number;
 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
@@ -170,7 +174,7 @@ export function Icon({
         d={ICONS[name]}
         fill={fill}
         stroke={color}
-        strokeWidth={2.4}
+        strokeWidth={weight}
         strokeLinecap="round"
         strokeLinejoin="round"
       />

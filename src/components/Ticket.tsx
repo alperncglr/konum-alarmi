@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 import Animated, {
   cubicBezier,
   Easing,
@@ -13,10 +13,12 @@ import { colors, fonts } from '../theme';
 import { easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
 import type { Entrance } from '../opening';
+import { STORE_BUILD } from '../settings';
 import type { Alarm } from '../types';
 import Bridge from './Bridge';
 import Journey from './Journey';
 import SwipeToTear from './SwipeToTear';
+import type { Anchor } from './TicketMenu';
 import { Button, Icon, Mono, Perforation, Star, Title, Toggle } from './ui';
 
 const CLOSED_HEIGHT = 146;
@@ -121,6 +123,10 @@ type Props = {
   /** Sil ve Yıldızla düğmeleri açık mı? */
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** ••• düğmesine basıldı. */
+  onMenu: (anchor: Anchor) => void;
+  /** Menüden silindi, bilet yırtılıyor. */
+  tearing: boolean;
   onPress: () => void;
   onToggle: (active: boolean) => void;
   onStar: () => void;
@@ -144,7 +150,23 @@ type FaceProps = Pick<
   | 'onPress'
   | 'onToggle'
   | 'onDelete'
+  | 'onMenu'
 > & { width: number; onLongPress: () => void };
+
+function MoreButton({ name, onMenu, light }: { name: string; onMenu: Props['onMenu']; light?: boolean }) {
+  const box = useRef<ViewInstance>(null);
+  return (
+    <View ref={box} collapsable={false}>
+      <Button
+        faceStyle={[styles.more, light && styles.moreLight]}
+        accessibilityLabel={`${name} menüsü`}
+        onPress={() => box.current?.measureInWindow((x, y, width, height) => onMenu({ x, y, width, height }))}
+      >
+        <Icon name="more" size={24} weight={4.4} />
+      </Button>
+    </View>
+  );
+}
 
 function TicketFace(props: FaceProps) {
   const { alarm, distance, start, effect, width, preview } = props;
@@ -229,6 +251,13 @@ function TicketFace(props: FaceProps) {
         <View style={[styles.hole, { left: -10, top: -11 }]} />
         <View style={[styles.hole, { left: -10, top: CLOSED_HEIGHT - 11 }]} />
       </Animated.View>
+      <Animated.View
+        style={[styles.closedMore, layer(!active)]}
+        pointerEvents={active ? 'none' : 'box-none'}
+        {...hidden(!active)}
+      >
+        <MoreButton name={alarm.name} onMenu={props.onMenu} />
+      </Animated.View>
 
       <Animated.View
         style={[styles.foot, layer(active)]}
@@ -242,15 +271,20 @@ function TicketFace(props: FaceProps) {
         <Title style={styles.footText} numberOfLines={1}>
           {formatDistance(alarm.radius)} kala
         </Title>
-        <Button
-          onPress={props.onPreview}
-          faceStyle={styles.previewButton}
-          hitSlop={6}
-          accessibilityLabel={preview ? 'Denemeyi durdur' : `${alarm.name} yolculuğunu dene`}
-        >
-          <Icon name={preview ? 'stop' : 'play'} size={16} color={colors.white} fill={colors.white} />
-          <Title style={styles.previewText}>{preview ? 'Durdur' : 'Yolculuğu dene'}</Title>
-        </Button>
+        {!STORE_BUILD && (
+          <Button
+            onPress={props.onPreview}
+            faceStyle={styles.previewButton}
+            hitSlop={6}
+            accessibilityLabel={preview ? 'Denemeyi durdur' : `${alarm.name} yolculuğunu dene`}
+          >
+            <Icon name={preview ? 'stop' : 'play'} size={16} color={colors.white} fill={colors.white} />
+            <Title style={styles.previewText}>
+              {preview ? 'Durdur' : width < 356 ? 'Dene' : 'Yolculuğu dene'}
+            </Title>
+          </Button>
+        )}
+        <MoreButton name={alarm.name} onMenu={props.onMenu} light />
         <View style={[styles.hole, { left: -11, top: -11 }]} pointerEvents="none" />
         <View style={[styles.hole, { right: -11, top: -11 }]} pointerEvents="none" />
       </Animated.View>
@@ -305,6 +339,8 @@ export default function Ticket(props: Props) {
     entrance,
     open,
     onOpenChange,
+    onMenu,
+    tearing,
     onPress,
     onToggle,
     onStar,
@@ -332,6 +368,7 @@ export default function Ticket(props: Props) {
           starred={!!alarm.starred}
           open={open}
           onOpenChange={onOpenChange}
+          tearing={tearing}
           onStar={onStar}
           onDelete={onDelete}
           onLocked={onLocked}
@@ -350,6 +387,7 @@ export default function Ticket(props: Props) {
               onLongPress={nothing}
               onToggle={nothing}
               onDelete={nothing}
+              onMenu={nothing}
             />
           }
         >
@@ -366,6 +404,7 @@ export default function Ticket(props: Props) {
             onLongPress={() => !swiping.current && onOpenChange(true)}
             onToggle={(on) => !swiping.current && onToggle(on)}
             onDelete={alarm.starred ? onLocked : onDelete}
+            onMenu={(anchor) => !swiping.current && onMenu(anchor)}
           />
         </SwipeToTear>
       </Animated.View>
@@ -411,10 +450,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingHorizontal: PADDING,
+    paddingLeft: PADDING,
+    paddingRight: 10,
   },
   footLine: { position: 'absolute', left: 0, top: -1 },
   footText: { flex: 1, fontSize: 16 },
+  more: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
+  moreLight: { backgroundColor: colors.ticketLight },
+  /** Adın altında, uzaklık yazısının üstünde: dar ekranda da ikisine binmez. */
+  closedMore: { position: 'absolute', right: STUB_WIDTH + 3, top: 66 },
   previewButton: {
     height: 42,
     flexDirection: 'row',
