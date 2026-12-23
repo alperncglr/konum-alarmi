@@ -142,6 +142,11 @@ export function Perforation({ length, vertical }: { length: number; vertical?: b
 const ICONS = {
   bell: 'M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4',
   plus: 'M12 5v14M5 12h14',
+  bellOff: 'M6 17v-6a6 6 0 0 1 9-5.2M18 11v6l2 2H8M10 21h4M4 4l16 16',
+  bus: 'M6 4h12a1.5 1.5 0 0 1 1.5 1.5V17h-15V5.5A1.5 1.5 0 0 1 6 4zM4.5 11.5h15M7.5 17v2.5M16.5 17v2.5M8 14.3h.01M16 14.3h.01',
+  pin: 'M12 21.5S5 15 5 9.6a7 7 0 0 1 14 0C19 15 12 21.5 12 21.5z',
+  play: 'M8 5.5v13l10.5-6.5z',
+  stop: 'M7 7h10v10H7z',
   back: 'M15 5l-7 7 7 7',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   lock: 'M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3',
@@ -152,16 +157,18 @@ export function Icon({
   name,
   size = 22,
   color = colors.ink,
+  fill = 'none',
 }: {
   name: keyof typeof ICONS;
   size?: number;
   color?: string;
+  fill?: string;
 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
       <Path
         d={ICONS[name]}
-        fill="none"
+        fill={fill}
         stroke={color}
         strokeWidth={2.4}
         strokeLinecap="round"

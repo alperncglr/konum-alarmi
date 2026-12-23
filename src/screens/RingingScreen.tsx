@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
-import Animated from 'react-native-reanimated';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
 import { dismissAlarm, startAlarmSound } from '../alarm';
 import { formatDistance } from '../geo';
 import { colors, fonts } from '../theme';
 import { easeIn, easeOut, springy, useSequence } from '../motion';
-import { Mono, Title } from '../components/ui';
+import Bridge from '../components/Bridge';
+import { Icon, Mono, Title } from '../components/ui';
 import type { RingingState } from '../types';
 
 type Props = {
@@ -20,6 +23,9 @@ type Props = {
 
 const TOOTH = 8;
 const STUB_HEIGHT = 164;
+/** Koçan bu kadar aşağı çekilip bırakılınca kopar. */
+const PULL = 45;
+const DOT_GAP = 16;
 
 /** Alt ya da üst kenarı testere dişli bilet parçası. İki parça birbirine geçer. */
 function zigzagPath(w: number, h: number, r: number, edge: 'top' | 'bottom') {
@@ -113,8 +119,28 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
     after(1350, onClosed);
   };
 
+  const pull = useSharedValue(0);
+  // Yarı uykulu biri için: kısa bir çekiş yeter, dokunmak da aynı işi görür.
+  const pan = usePanGesture({
+    activeOffsetY: [-10, 10],
+    onUpdate: (e) => {
+      const y = Math.max(0, e.translationY);
+      pull.value = y < 90 ? y : 90 + (y - 90) * 0.4;
+    },
+    onFinalize: (e) => {
+      if (pull.value >= PULL && !e.canceled) scheduleOnRN(stop);
+      else pull.value = withSpring(0, { duration: 350, dampingRatio: 0.6 });
+    },
+  });
+  const pulled = useAnimatedStyle(() => ({
+    transform: [{ translateY: pull.value }, { rotate: `${Math.min(pull.value, 90) * 0.04}deg` }],
+  }));
+
+  const seam = useAnimatedStyle(() => ({ opacity: pull.value > 1 ? 0 : 1 }));
+
   const cardWidth = Math.min(width - 56, 360);
   const top = insets.top + 118;
+  const letter = Math.min(62, (width - 32) / 5.6);
   const cardHeight = Math.max(210, Math.min(346, height - top - STUB_HEIGHT - insets.bottom - 40));
   const cardPath = useMemo(() => zigzagPath(cardWidth, cardHeight, 18, 'bottom'), [cardWidth, cardHeight]);
   const stubPath = useMemo(() => zigzagPath(cardWidth, STUB_HEIGHT, 18, 'top'), [cardWidth]);
@@ -165,7 +191,7 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
       <Animated.View
         accessible
         accessibilityRole="header"
-        accessibilityLabel="Geldin!"
+        accessibilityLabel="Yaklaştın!"
         style={[
           styles.title,
           {
@@ -176,7 +202,7 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
           },
         ]}
       >
-        {[...'Geldin!'].map((c, i) => (
+        {[...'Yaklaştın!'].map((c, i) => (
           <Animated.View
             key={i}
             style={
@@ -189,7 +215,10 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
               }
             }
           >
-            <Title style={styles.letter} maxFontSizeMultiplier={1}>
+            <Title
+              style={[styles.letter, { fontSize: letter, lineHeight: letter * 1.2 }]}
+              maxFontSizeMultiplier={1}
+            >
               {c}
             </Title>
           </Animated.View>
@@ -237,20 +266,15 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
                 <Path d={cardPath} fill={colors.ticket} />
               </Svg>
               <Mono style={styles.label}>Varış</Mono>
-              <Title
-                style={styles.name}
-                numberOfLines={cardHeight > 280 ? 3 : 2}
-                adjustsFontSizeToFit
-                minimumFontScale={0.6}
-              >
+              <Title style={styles.name} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6}>
                 {ringing.alarmName}
               </Title>
               {!!ringing.radius && (
-                <View style={styles.distance}>
-                  <Mono style={styles.label}>Kala</Mono>
-                  <Title style={styles.distanceValue}>{formatDistance(ringing.radius)}</Title>
-                </View>
+                <Title style={styles.distance}>Hedefe {formatDistance(ringing.radius)} kaldı</Title>
               )}
+              <View style={styles.bridge} pointerEvents="none">
+                <Bridge width={cardWidth * 0.66} />
+              </View>
               <Animated.View
                 style={[
                   styles.stamp,
@@ -263,7 +287,7 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
                   },
                 ]}
               >
-                <Svg width={120} height={120} viewBox="0 0 128 128">
+                <Svg width={104} height={104} viewBox="0 0 128 128">
                   <Circle cx={64} cy={64} r={58} fill="none" stroke={colors.stamp} strokeWidth={5} />
                   <Circle cx={64} cy={64} r={48} fill="none" stroke={colors.stamp} strokeWidth={2} />
                   <SvgText
@@ -281,31 +305,46 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
             </Animated.View>
 
             <View style={{ marginTop: 2 - TOOTH }}>
-              <Animated.View
-                style={[
-                  { height: STUB_HEIGHT, transformOrigin: 'right top' },
-                  gone && {
-                    animationName: tearOff,
-                    animationDuration: reduced ? 1 : 850,
-                    animationFillMode: 'forwards',
-                    animationTimingFunction: easeIn,
-                  },
-                ]}
-              >
-                <Svg style={StyleSheet.absoluteFill} width={cardWidth} height={STUB_HEIGHT}>
-                  <Path d={stubPath} fill={colors.ticket} />
-                </Svg>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Alarmı durdur"
-                  hitSlop={{ bottom: 60, left: 28, right: 28 }}
-                  onPress={stop}
-                  style={styles.stub}
-                >
-                  <Title style={styles.stopText}>Alarmı durdur</Title>
-                  <Mono style={styles.label}>Koçanı kopar</Mono>
-                </Pressable>
-              </Animated.View>
+              <GestureDetector gesture={pan}>
+                <Animated.View style={pulled}>
+                  <Animated.View
+                    style={[
+                      { height: STUB_HEIGHT, transformOrigin: 'right top' },
+                      gone && {
+                        animationName: tearOff,
+                        animationDuration: reduced ? 1 : 850,
+                        animationFillMode: 'forwards',
+                        animationTimingFunction: easeIn,
+                      },
+                    ]}
+                  >
+                    <Svg style={StyleSheet.absoluteFill} width={cardWidth} height={STUB_HEIGHT}>
+                      <Path d={stubPath} fill={colors.ticket} />
+                    </Svg>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Alarmı durdur"
+                      hitSlop={{ bottom: 60, left: 28, right: 28 }}
+                      onPress={stop}
+                      style={styles.stub}
+                    >
+                      <View style={styles.stopRow}>
+                        <Icon name="bellOff" size={28} />
+                        <Title style={styles.stopText}>Alarmı durdur</Title>
+                      </View>
+                      <Title style={styles.hint}>Dokun ya da koçanı aşağı çek</Title>
+                    </Pressable>
+                  </Animated.View>
+                </Animated.View>
+              </GestureDetector>
+              {!gone && (
+                // Koçan yerindeyken dişler görünmez, yalnızca delikler; çekilince dişler ortaya çıkar.
+                <Animated.View style={[styles.seam, seam]} pointerEvents="none">
+                  {Array.from({ length: Math.floor(cardWidth / DOT_GAP) }, (_, i) => (
+                    <View key={i} style={styles.dot} />
+                  ))}
+                </Animated.View>
+              )}
               {gone &&
                 !reduced &&
                 SCRAPS.filter((s) => s.left < cardWidth - 20).map((s) => (
@@ -347,12 +386,26 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
   title: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center' },
-  letter: { fontFamily: fonts.black, fontSize: 70, lineHeight: 84, letterSpacing: -3, color: colors.white },
+  letter: { fontFamily: fonts.black, letterSpacing: -2.5, color: colors.white },
   label: { fontSize: 15 },
   name: { fontFamily: fonts.black, fontSize: 46, lineHeight: 50, letterSpacing: -1.6, marginTop: 6 },
-  distance: { position: 'absolute', left: 24, bottom: 28 },
-  distanceValue: { fontFamily: fonts.black, fontSize: 36, lineHeight: 42 },
-  stamp: { position: 'absolute', right: 14, bottom: 22, transform: [{ scale: 1 }, { rotate: '-14deg' }] },
+  distance: { fontSize: 22, lineHeight: 28, marginTop: 6 },
+  bridge: { position: 'absolute', right: 0, bottom: 6 },
+  seam: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: -4,
+    height: TOOTH + 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-evenly',
+    backgroundColor: colors.ticket,
+  },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.alarm },
+  stopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stamp: { position: 'absolute', left: 18, bottom: 26, transform: [{ scale: 1 }, { rotate: '-14deg' }] },
   stub: { flex: 1, paddingTop: TOOTH, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  stopText: { fontFamily: fonts.black, fontSize: 32, letterSpacing: -0.6 },
+  hint: { fontFamily: fonts.regular, fontSize: 16 },
+  stopText: { fontFamily: fonts.black, fontSize: 29, letterSpacing: -0.6 },
 });

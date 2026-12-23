@@ -15,6 +15,9 @@ export const colors = {
   alarm: '#D42A58',
   alarmRing: '#EB5A82',
   stamp: '#C21F4C',
+  /** Köprü çizimi. */
+  sun: '#F58455',
+  city: '#CB8C33',
   muted: '#D3D9E8',
   white: '#FFFFFF',
 } as const;

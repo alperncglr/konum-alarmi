@@ -3,6 +3,7 @@ import type { Alarm, RingingState } from './types';
 
 const ALARMS_KEY = 'konum-alarmi/alarms';
 const RINGING_KEY = 'konum-alarmi/ringing';
+const STARTS_KEY = 'konum-alarmi/starts';
 
 /**
  * Geçerli biletler hep üstte, her grubun en başında yıldızlılar. Grup içi sıra bozulmadığı için kapatılan
@@ -50,6 +51,24 @@ export async function getRinging(): Promise<RingingState | null> {
 export async function setRinging(state: RingingState | null): Promise<void> {
   if (state) await AsyncStorage.setItem(RINGING_KEY, JSON.stringify(state));
   else await AsyncStorage.removeItem(RINGING_KEY);
+}
+
+/** Takip edilen biletlerin yola çıktığı uzaklıklar; anahtar için bkz. `startKey`. */
+export type Starts = Record<string, number>;
+
+/** Hedefi değişen bilet yola baştan çıkmış sayılır. */
+export const startKey = (a: Alarm) => `${a.id}@${a.latitude},${a.longitude}`;
+
+export async function loadStarts(): Promise<Starts> {
+  try {
+    return JSON.parse((await AsyncStorage.getItem(STARTS_KEY)) ?? '{}') as Starts;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveStarts(starts: Starts): Promise<void> {
+  await AsyncStorage.setItem(STARTS_KEY, JSON.stringify(starts));
 }
 
 export function newId(): string {

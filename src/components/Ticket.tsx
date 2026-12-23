@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
+  cubicBezier,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
@@ -13,14 +14,20 @@ import { easeOut, springy } from '../motion';
 import { formatDistance } from '../geo';
 import type { Entrance } from '../opening';
 import type { Alarm } from '../types';
+import Bridge from './Bridge';
+import Journey from './Journey';
 import SwipeToTear from './SwipeToTear';
-import { Button, Mono, Perforation, Star, Title, Toggle } from './ui';
+import { Button, Icon, Mono, Perforation, Star, Title, Toggle } from './ui';
 
-const TICKET_HEIGHT = 146;
+const CLOSED_HEIGHT = 146;
+/** Geçerli bilet yolculuğu gösterdiği için daha uzun. */
+const ACTIVE_HEIGHT = 236;
+const FOOT = 62;
 const TICKET_GAP = 12;
 /** Biletlerin ekran kenarına uzaklığı. */
 export const TICKET_MARGIN = 16;
 const STUB_WIDTH = 92;
+const PADDING = 16;
 
 /** Biletin o an oynattığı kısa hareket. */
 export type TicketEffect = 'on' | 'off' | 'new' | 'star';
@@ -61,40 +68,52 @@ const BODY_EFFECTS = {
   star: undefined,
 } as const;
 
-/** Bir sıranın yüksekliği. */
-const ROW = TICKET_HEIGHT + TICKET_GAP;
+const ticketHeight = (active: boolean) => (active ? ACTIVE_HEIGHT : CLOSED_HEIGHT);
+
+/** Her biletin listedeki yeri; sonuncusu listenin bittiği yer. */
+export function rowTops(alarms: Alarm[]): number[] {
+  const tops = [0];
+  for (const a of alarms) tops.push(tops[tops.length - 1] + ticketHeight(a.active) + TICKET_GAP);
+  return tops;
+}
 /** Sıralama değişince önce anahtar döner, sonra bilet yeni yerine kayar. */
 const SORT_DELAY = 220;
 const SORT_DURATION = 480;
+const SORT_CURVE = [0.45, 0, 0.15, 1] as const;
 export const SORT_MS = SORT_DELAY + SORT_DURATION + 50;
 
 /**
- * `row`. sıranın yeri, değişince oraya kayarak gider. Yer yalnızca bu değerle verilir: yerleşim bir anda
+ * Listede `top` yüksekliği, değişince oraya kayarak gider. Yer yalnızca bu değerle verilir: yerleşim bir anda
  * değişip sonra animasyonla geri alınsaydı telefonda bir kare yanlış yerde görünürdü.
  */
-export function useRowPosition(row: number, sorting: boolean, instant = false) {
+export function useRowPosition(top: number, sorting: boolean, instant = false) {
   const reduced = useReducedMotion();
-  const y = useSharedValue(row * ROW);
+  const y = useSharedValue(top);
   useEffect(() => {
-    const to = row * ROW;
-    if (reduced || instant) y.value = to;
+    if (reduced || instant) y.value = top;
     else if (sorting)
       y.value = withDelay(
         SORT_DELAY,
-        withTiming(to, { duration: SORT_DURATION, easing: Easing.bezier(0.45, 0, 0.15, 1) }),
+        withTiming(top, { duration: SORT_DURATION, easing: Easing.bezier(...SORT_CURVE) }),
       );
-    else y.value = withTiming(to, { duration: 520, easing: Easing.bezier(0.34, 1.56, 0.64, 1) });
-    // Yalnızca sıra değişince oynar; `sorting` o anki değişikliğin türünü söyler.
+    else y.value = withTiming(top, { duration: 520, easing: Easing.bezier(0.34, 1.56, 0.64, 1) });
+    // Yalnızca yer değişince oynar; `sorting` o anki değişikliğin türünü söyler.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [row]);
+  }, [top]);
   return y;
 }
 
 type Props = {
   alarm: Alarm;
   distance: number | null;
-  /** Listedeki sırası; biletler sırayla kayar. */
-  index: number;
+  /** Yola çıkıldığındaki uzaklık. */
+  start: number | null;
+  /** Listedeki yeri. */
+  top: number;
+  /** Yolculuk denemesi sürüyor mu? */
+  preview: boolean;
+  onPreview: () => void;
+  onPreviewEnd: () => void;
   effect?: TicketEffect;
   /** Son değişiklik sıralama mıydı, yoksa bilet mi eklendi / silindi. */
   sorting: boolean;
@@ -111,64 +130,151 @@ type Props = {
   onLocked: () => void;
 };
 
-type FaceProps = Pick<Props, 'alarm' | 'distance' | 'effect' | 'onPress' | 'onToggle' | 'onDelete'> & {
-  onLongPress: () => void;
-};
+type FaceProps = Pick<
+  Props,
+  | 'alarm'
+  | 'distance'
+  | 'start'
+  | 'effect'
+  | 'preview'
+  | 'onPreview'
+  | 'onPreviewEnd'
+  | 'onPress'
+  | 'onToggle'
+  | 'onDelete'
+> & { width: number; onLongPress: () => void };
 
-function TicketFace({ alarm, distance, effect, onPress, onLongPress, onToggle, onDelete }: FaceProps) {
+function TicketFace(props: FaceProps) {
+  const { alarm, distance, start, effect, width, preview } = props;
+  const { active } = alarm;
   const reduced = useReducedMotion();
   const cut = new Date(alarm.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
   const stamped = effect === 'on' || effect === 'off' || effect === 'new';
+  // Tarih, ad, yıldız ve anahtar iki hâlde de aynı; kalanı yer değiştirirken birbirine karışır.
+  const layer = (shown: boolean) =>
+    ({
+      opacity: shown ? 1 : 0,
+      transitionProperty: 'opacity',
+      transitionDuration: reduced ? 0 : 300,
+      transitionDelay: reduced ? 0 : shown ? SORT_DELAY + 160 : SORT_DELAY,
+    }) as const;
+  const hidden = (shown: boolean) =>
+    ({
+      accessibilityElementsHidden: !shown,
+      importantForAccessibility: shown ? 'auto' : 'no-hide-descendants',
+    }) as const;
 
   return (
     <Animated.View
       style={[
         styles.ticket,
         {
-          backgroundColor: alarm.active ? colors.ticket : colors.ticketOff,
-          transitionProperty: 'backgroundColor',
-          transitionDuration: reduced ? 0 : 350,
+          height: ticketHeight(active),
+          backgroundColor: active ? colors.ticket : colors.ticketOff,
+          transitionProperty: ['backgroundColor', 'height'],
+          transitionDuration: reduced ? 0 : [350, SORT_DURATION],
+          transitionDelay: reduced ? 0 : [0, SORT_DELAY],
+          transitionTimingFunction: ['ease', cubicBezier(...SORT_CURVE)],
         },
       ]}
     >
+      <Animated.View style={[styles.bridge, layer(active)]} pointerEvents="none">
+        <Bridge width={184} />
+      </Animated.View>
       <Button
-        style={styles.flex}
+        style={[styles.press, active ? { right: 0, bottom: FOOT } : { right: STUB_WIDTH, bottom: 0 }]}
         faceStyle={styles.info}
-        onPress={onPress}
-        onLongPress={onLongPress}
-        accessibilityLabel={`${alarm.name} biletini değiştir${alarm.starred ? ', yıldızlı' : ''}`}
+        onPress={props.onPress}
+        onLongPress={props.onLongPress}
+        accessibilityLabel={`${alarm.name} biletini değiştir${alarm.starred ? ', yıldızlı' : ''}${
+          distance === null ? '' : `, ${formatDistance(distance)} uzakta`
+        }`}
         accessibilityHint="Silmek ya da yıldızlamak için sağa kaydır veya basılı tut"
         accessibilityActions={[{ name: 'delete', label: 'Sil' }]}
-        onAccessibilityAction={onDelete}
+        onAccessibilityAction={props.onDelete}
       >
         <Mono>{cut}</Mono>
-        <Title style={styles.name} numberOfLines={2}>
+        <Title style={styles.name} numberOfLines={active ? 1 : 2}>
           {alarm.name}
         </Title>
-        <View style={styles.facts}>
-          <Mono>Uzaklık {distance === null ? '–' : formatDistance(distance)}</Mono>
-          <Mono>Kala {formatDistance(alarm.radius)}</Mono>
+        <View style={styles.flex}>
+          <Animated.View style={[styles.facts, layer(!active)]}>
+            <Mono>Uzaklık {distance === null ? '–' : formatDistance(distance)}</Mono>
+            <Mono>Kala {formatDistance(alarm.radius)}</Mono>
+          </Animated.View>
+          <Animated.View style={[styles.journey, layer(active)]}>
+            <Journey
+              width={width - PADDING * 2}
+              distance={distance}
+              start={start}
+              radius={alarm.radius}
+              preview={preview && active}
+              onPreviewEnd={props.onPreviewEnd}
+            />
+          </Animated.View>
         </View>
       </Button>
-      <Perforation vertical length={TICKET_HEIGHT} />
-      <View style={styles.stub}>
-        <Toggle value={alarm.active} onChange={onToggle} label={`${alarm.name} takibi`} />
+
+      <Animated.View style={[styles.side, layer(!active)]} pointerEvents="none" {...hidden(!active)}>
+        <Perforation vertical length={CLOSED_HEIGHT} />
         <Animated.View
-          style={
-            stamped && !reduced
-              ? {
-                  animationName: stamp,
-                  animationDuration: 400,
-                  animationDelay: effect === 'new' ? 600 : 0,
-                  animationFillMode: 'backwards',
-                  animationTimingFunction: 'ease-in',
-                }
-              : undefined
-          }
+          style={[
+            styles.stamp,
+            stamped &&
+              !reduced && {
+                animationName: stamp,
+                animationDuration: 400,
+                animationDelay: effect === 'new' ? 600 : 0,
+                animationFillMode: 'backwards',
+                animationTimingFunction: 'ease-in',
+              },
+          ]}
         >
-          <Mono>{alarm.active ? 'Geçerli' : 'Kapalı'}</Mono>
+          <Mono>Kapalı</Mono>
         </Animated.View>
-      </View>
+        <View style={[styles.hole, { left: -10, top: -11 }]} />
+        <View style={[styles.hole, { left: -10, top: CLOSED_HEIGHT - 11 }]} />
+      </Animated.View>
+
+      <Animated.View
+        style={[styles.foot, layer(active)]}
+        pointerEvents={active ? 'box-none' : 'none'}
+        {...hidden(active)}
+      >
+        <View style={styles.footLine} pointerEvents="none">
+          <Perforation length={width} />
+        </View>
+        <Icon name="bell" size={18} />
+        <Title style={styles.footText} numberOfLines={1}>
+          {formatDistance(alarm.radius)} kala
+        </Title>
+        <Button
+          onPress={props.onPreview}
+          faceStyle={styles.previewButton}
+          hitSlop={6}
+          accessibilityLabel={preview ? 'Denemeyi durdur' : `${alarm.name} yolculuğunu dene`}
+        >
+          <Icon name={preview ? 'stop' : 'play'} size={16} color={colors.white} fill={colors.white} />
+          <Title style={styles.previewText}>{preview ? 'Durdur' : 'Yolculuğu dene'}</Title>
+        </Button>
+        <View style={[styles.hole, { left: -11, top: -11 }]} pointerEvents="none" />
+        <View style={[styles.hole, { right: -11, top: -11 }]} pointerEvents="none" />
+      </Animated.View>
+
+      <Animated.View
+        style={[
+          styles.toggle,
+          {
+            top: active ? 10 : 45,
+            transitionProperty: 'top',
+            transitionDuration: reduced ? 0 : SORT_DURATION,
+            transitionDelay: reduced ? 0 : SORT_DELAY,
+            transitionTimingFunction: cubicBezier(...SORT_CURVE),
+          },
+        ]}
+      >
+        <Toggle value={active} onChange={props.onToggle} label={`${alarm.name} takibi`} />
+      </Animated.View>
       {alarm.starred && (
         <Animated.View
           pointerEvents="none"
@@ -185,8 +291,6 @@ function TicketFace({ alarm, distance, effect, onPress, onLongPress, onToggle, o
           <Star size={30} filled />
         </Animated.View>
       )}
-      <View style={[styles.hole, { top: -11 }]} />
-      <View style={[styles.hole, { bottom: -11 }]} />
     </Animated.View>
   );
 }
@@ -197,7 +301,11 @@ export default function Ticket(props: Props) {
   const {
     alarm,
     distance,
-    index,
+    start,
+    top,
+    preview,
+    onPreview,
+    onPreviewEnd,
     effect,
     sorting,
     entrance,
@@ -210,10 +318,10 @@ export default function Ticket(props: Props) {
     onLocked,
   } = props;
   const reduced = useReducedMotion();
-  const { width } = useWindowDimensions();
+  const width = useWindowDimensions().width - TICKET_MARGIN * 2;
   const [active, setActive] = useState(false);
   const swiping = useRef(false);
-  const y = useRowPosition(index, sorting);
+  const y = useRowPosition(top, sorting);
   const place = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
 
   return (
@@ -223,8 +331,8 @@ export default function Ticket(props: Props) {
     >
       <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
         <SwipeToTear
-          width={width - TICKET_MARGIN * 2}
-          height={TICKET_HEIGHT}
+          width={width}
+          height={ticketHeight(alarm.active)}
           name={alarm.name}
           starred={!!alarm.starred}
           open={open}
@@ -238,6 +346,11 @@ export default function Ticket(props: Props) {
             <TicketFace
               alarm={alarm}
               distance={distance}
+              start={start}
+              width={width}
+              preview={false}
+              onPreview={nothing}
+              onPreviewEnd={nothing}
               onPress={nothing}
               onLongPress={nothing}
               onToggle={nothing}
@@ -248,6 +361,11 @@ export default function Ticket(props: Props) {
           <TicketFace
             alarm={alarm}
             distance={distance}
+            start={start}
+            width={width}
+            preview={preview}
+            onPreview={() => !swiping.current && onPreview()}
+            onPreviewEnd={onPreviewEnd}
             effect={effect}
             onPress={() => !swiping.current && onPress()}
             onLongPress={() => !swiping.current && onOpenChange(true)}
@@ -263,18 +381,47 @@ export default function Ticket(props: Props) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   place: { position: 'absolute', left: 0, right: 0, top: 0 },
-  ticket: { height: TICKET_HEIGHT, flexDirection: 'row', borderRadius: 14, overflow: 'hidden' },
-  info: { flex: 1, paddingVertical: 14, paddingHorizontal: 16, justifyContent: 'space-between' },
-  name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3 },
-  facts: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14 },
-  stub: { width: STUB_WIDTH - 2, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  star: { position: 'absolute', right: STUB_WIDTH + 10, top: 10 },
-  hole: {
+  ticket: { borderRadius: 14, overflow: 'hidden' },
+  press: { position: 'absolute', left: 0, top: 0 },
+  info: { height: '100%', paddingVertical: 14, paddingHorizontal: PADDING },
+  name: { fontFamily: fonts.bold, fontSize: 23, lineHeight: 27, letterSpacing: -0.3, marginTop: 11 },
+  facts: {
     position: 'absolute',
-    right: STUB_WIDTH - 12,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.bg,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: 14,
   },
+  journey: { ...StyleSheet.absoluteFill, top: 2, bottom: -4 },
+  bridge: { position: 'absolute', right: 0, top: 50 },
+  side: { position: 'absolute', right: 0, top: 0, width: STUB_WIDTH, height: CLOSED_HEIGHT },
+  stamp: { position: 'absolute', left: 2, right: 0, top: 85, alignItems: 'center' },
+  toggle: { position: 'absolute', right: 19 },
+  foot: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: FOOT,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: PADDING,
+  },
+  footLine: { position: 'absolute', left: 0, top: -1 },
+  footText: { flex: 1, fontSize: 16 },
+  previewButton: {
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    borderRadius: 11,
+    backgroundColor: colors.ink,
+  },
+  previewText: { fontSize: 15, color: colors.white },
+  star: { position: 'absolute', right: STUB_WIDTH + 10, top: 10 },
+  hole: { position: 'absolute', width: 22, height: 22, borderRadius: 11, backgroundColor: colors.bg },
 });

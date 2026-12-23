@@ -12,7 +12,16 @@ import * as Location from 'expo-location';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
-import { arrange, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
+import {
+  arrange,
+  deleteAlarm,
+  loadAlarms,
+  loadStarts,
+  saveAlarms,
+  saveStarts,
+  startKey,
+  type Starts,
+} from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission, triggerAlarm } from '../alarm';
 import {
@@ -27,7 +36,13 @@ import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
 import { Button, Icon, Title, Toggle } from '../components/ui';
 import { OpeningScene } from '../components/Opening';
-import Ticket, { SORT_MS, TICKET_MARGIN, useRowPosition, type TicketEffect } from '../components/Ticket';
+import Ticket, {
+  rowTops,
+  SORT_MS,
+  TICKET_MARGIN,
+  useRowPosition,
+  type TicketEffect,
+} from '../components/Ticket';
 import { openingEnd, popIn } from '../opening';
 import type { Alarm } from '../types';
 
@@ -64,6 +79,8 @@ const UNDO_IN = {
 /** Listenin üstündeki başlığın yüksekliği. */
 const HEADER = 56;
 
+const sameTickets = (a: Alarm[], b: Alarm[]) =>
+  a.length === b.length && a.every((x, i) => x.id === b[i].id && x.active === b[i].active);
 const sameOrder = (a: Alarm[], b: Alarm[]) => a.length === b.length && a.every((x, i) => x.id === b[i].id);
 const byId = (a: Alarm, b: Alarm) => (a.id < b.id ? -1 : 1);
 
@@ -82,6 +99,9 @@ export default function AlarmListScreen(props: Props) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ alarm: Alarm; index: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Yolculuğu denenen bilet. */
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [starts, setStarts] = useState<Starts | null>(null);
   const [missing, setMissing] = useState<MissingPermission | null>(null);
   const screen = useWindowDimensions();
   const [fits, setFits] = useState(true);
@@ -108,7 +128,7 @@ export default function AlarmListScreen(props: Props) {
     const before = shown.current;
     shown.current = next;
     setAlarms(next);
-    if (!sameOrder(before, next)) setSorting(sameOrder([...before].sort(byId), [...next].sort(byId)));
+    if (!sameTickets(before, next)) setSorting(sameOrder([...before].sort(byId), [...next].sort(byId)));
   }, []);
 
   const refresh = useCallback(async () => {
@@ -142,6 +162,7 @@ export default function AlarmListScreen(props: Props) {
     setOpenId(null);
     setUndo(null);
     setNotice(null);
+    setPreviewId(null);
   }, [away]);
 
   useEffect(() => {
@@ -203,7 +224,24 @@ export default function AlarmListScreen(props: Props) {
     // İlk alarm kurulurken izin verilmiş olabilir: haritadan dönünce yeniden dene.
   }, [away]);
 
+  useEffect(() => {
+    loadStarts().then(setStarts);
+  }, []);
+  // Otobüs, takip başladığından beri hedefe en uzak noktadan yola çıkmış sayılır.
+  useEffect(() => {
+    if (!here || !starts || !loaded) return;
+    const next: Starts = {};
+    for (const a of alarms) {
+      if (a.active) next[startKey(a)] = Math.max(starts[startKey(a)] ?? 0, distanceMeters(here, a));
+    }
+    const keys = Object.keys(next);
+    if (keys.length === Object.keys(starts).length && keys.every((k) => next[k] === starts[k])) return;
+    setStarts(next);
+    saveStarts(next).catch(() => {});
+  }, [here, alarms, starts, loaded]);
+
   const toggle = async (alarm: Alarm, active: boolean) => {
+    setPreviewId(null);
     if (active) {
       const perm = await requestLocationPermissions();
       if (perm === 'no-foreground') {
@@ -257,7 +295,15 @@ export default function AlarmListScreen(props: Props) {
     await syncTracking();
   };
 
+  /** Yolculuk denemesi bitince alarm da denenir; bilet geçerli kalır. */
+  const endPreview = async (alarm: Alarm) => {
+    await triggerAlarm({ ...alarm, id: 'test' });
+    onTestRing();
+    setPreviewId(null);
+  };
+
   const testRing = async () => {
+    setPreviewId(null);
     await triggerAlarm({
       id: 'test',
       name: 'Test alarmı',
@@ -272,7 +318,8 @@ export default function AlarmListScreen(props: Props) {
 
   const anyActive = alarms.some((a) => a.active);
   // Biletlerin altındaki bölüm de onlarla birlikte kayar.
-  const rowsEnd = useRowPosition(alarms.length, sorting, phase !== 'done');
+  const tops = rowTops(alarms);
+  const rowsEnd = useRowPosition(tops[alarms.length], sorting, phase !== 'done');
   const rowsHeight = useAnimatedStyle(() => ({ height: Math.max(0, rowsEnd.value) }));
   // Görünümler hep aynı düzende çizilir, sırayı `index` belirler: yer değiştirirken yeniden kurulmazlar.
   const rows = alarms.map((alarm, i) => ({ alarm, i })).sort((a, b) => byId(a.alarm, b.alarm));
@@ -341,8 +388,12 @@ export default function AlarmListScreen(props: Props) {
               <Ticket
                 key={alarm.id}
                 alarm={alarm}
-                index={i}
+                top={tops[i]}
                 distance={here ? distanceMeters(here, alarm) : null}
+                start={starts?.[startKey(alarm)] ?? null}
+                preview={previewId === alarm.id}
+                onPreview={() => closing(() => setPreviewId((id) => (id === alarm.id ? null : alarm.id)))}
+                onPreviewEnd={() => endPreview(alarm)}
                 effect={effects[alarm.id]}
                 sorting={sorting}
                 entrance={pop(2 + Math.min(i, MAX_POPS - 1))}

@@ -11,6 +11,8 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 - Çembere girince: tam ekran bilet, döngüde çalan ses, titreşim, ekranı uyanık tutma
 - Uygulama askıdaysa: alarm kanalı üzerinden 30 sn arayla tekrar eden sesli bildirimler
 - Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, sağa kaydırıp yıldızla ya da sil (geri alınabilir), canlı uzaklık
+- Geçerli bilette kalan uzaklık ve hedefe yaklaştıkça yolda ilerleyen otobüs; "Yolculuğu dene" bunu yola
+  çıkmadan gösterir, sonunda alarmı da çalar
 - "Alarmı dene" tuşu ile alarmı anında test etme
 
 Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
@@ -21,7 +23,7 @@ Uygulama açılırken küçük bir bilet rotayı izler, sonuna pin düşer, orad
 ve listenin ögeleri tek tek zıplayarak gelir. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
 
 Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
-koçanı yırtarak durdurulur. Bilet sağa kaydırılınca Sil ve Yıldızla açılır, daha çok çekilince yırtılır. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
+koçana dokunarak ya da onu aşağı çekerek durdurulur. Bilet sağa kaydırılınca Sil ve Yıldızla açılır, daha çok çekilince yırtılır. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi
 azalt" açıksa kapanır.
 
 ## Demo modu

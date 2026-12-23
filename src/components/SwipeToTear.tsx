@@ -97,6 +97,7 @@ function Scraps({ flight, progress }: { flight: number; progress: SharedValue<nu
 
 type Props = {
   width: number;
+  /** Yalnızca yırtılan parçalar için; satırın yüksekliğini içindeki bilet belirler. */
   height: number;
   name: string;
   starred: boolean;
@@ -333,7 +334,7 @@ export default function SwipeToTear(props: Props) {
 
   return (
     <GestureDetector gesture={pan}>
-      <View style={{ height }}>
+      <View>
         <Animated.View
           style={[styles.under, under]}
           pointerEvents={open ? 'auto' : 'none'}
