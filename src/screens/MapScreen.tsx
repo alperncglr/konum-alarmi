@@ -5,6 +5,8 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   useWindowDimensions,
@@ -21,7 +23,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
-import { formatDistance } from '../geo';
+import { distanceMeters, formatDistance } from '../geo';
+import { missingPermission, warnMissing } from '../permissions';
+import { geocode, searchPlaces, type Place } from '../places';
 import { newId, upsertAlarm } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission } from '../alarm';
@@ -41,12 +45,23 @@ import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } fr
 import type { Alarm } from '../types';
 
 const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
+/** Öneri için en az harf ve yazmaya ara verme süresi: her harfte istek gitmesin. */
+const MIN_QUERY = 3;
+const TYPING_PAUSE_MS = 400;
 const PRESETS = [50, 100, 200, 500, 1000];
 const MIN_RADIUS = 30;
 const MAX_RADIUS = 3000;
 /** Harita hazır olduğunu bildirmezse iniş en geç bu kadar sonra başlar. */
 const MAP_WAIT_MS = 200;
 const OPEN_MS = MAP_WAIT_MS + SLIDE_MS;
+const RESULTS_IN = {
+  animationName: {
+    from: { opacity: 0, transform: [{ translateY: -10 }] },
+    to: { opacity: 1, transform: [{ translateY: 0 }] },
+  },
+  animationDuration: 200,
+  animationTimingFunction: easeOut,
+} as const;
 /** Kaydırıcı metre metre akar, bilete 10 metrelik adımlar yazılır. */
 const roundRadius = (r: number) => Math.round(r / 10) * 10;
 
@@ -154,6 +169,9 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
   const [radius, setRadius] = useState(editing?.radius ?? 200);
   const [name, setName] = useState(editing?.name ?? '');
   const [query, setQuery] = useState('');
+  const foundName = useRef<string | null>(null);
+  /** Sonuçların uzaklığı için kullanıcının yeri. */
+  const [here, setHere] = useState<LatLng | null>(null);
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -206,6 +224,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
       const pos =
         (await Location.getLastKnownPositionAsync()) ??
         (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+      setHere(pos.coords);
       // İniş sürerken harita da kayarsa takılır.
       await opened;
       mapRef.current?.animateToRegion(
@@ -246,6 +265,8 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
 
   const onMapPress = (e: { nativeEvent: { coordinate: LatLng } }) => {
     Keyboard.dismiss();
+    clearTimeout(typingTimer.current);
+    closeResults();
     placePin(e.nativeEvent.coordinate);
     suggestName(e.nativeEvent.coordinate);
   };
@@ -298,25 +319,72 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
     fitCircle(center, next);
   };
 
-  const search = async () => {
-    if (!query.trim()) return;
-    Keyboard.dismiss();
+  /** Yazarken gelen öneriler. null: liste kapalı. */
+  const [places, setPlaces] = useState<Place[] | null>(null);
+  /** Haritanın o an baktığı yer: yakındaki sonuçlar öne çıkar. */
+  const center = useRef<LatLng>(point ?? ISTANBUL);
+  const lookup = useRef<AbortController | null>(null);
+
+  const closeResults = () => {
+    lookup.current?.abort();
+    setSearching(false);
+    setPlaces(null);
+  };
+
+  /** `typing`: yazarken sonuç çıkmazsa ya da bağlantı yoksa kullanıcı uyarılmaz. */
+  const findPlaces = useCallback(async (text: string, typing: boolean) => {
+    lookup.current?.abort();
+    const request = new AbortController();
+    lookup.current = request;
     setSearching(true);
     try {
-      const [res] = await Location.geocodeAsync(query.trim());
-      if (!res) {
-        Alert.alert('Bulunamadı', 'Bu adres için sonuç yok. Haritaya dokunarak da seçebilirsin.');
-        return;
-      }
-      const coord = { latitude: res.latitude, longitude: res.longitude };
-      placePin(coord, 550);
-      if (!name) setName(query.trim());
-      mapRef.current?.animateToRegion({ ...coord, latitudeDelta: 0.01, longitudeDelta: 0.01 }, 500);
+      let found = await searchPlaces(text, center.current, request.signal).catch((e) => {
+        if (typing) throw e;
+        return [];
+      });
+      if (!typing && found.length === 0 && !request.signal.aborted) found = await geocode(text);
+      if (request.signal.aborted) return;
+      setPlaces(found);
     } catch {
-      Alert.alert('Arama başarısız', 'İnternet bağlantını kontrol edip tekrar dene.');
+      if (request.signal.aborted) return;
+      setPlaces(null);
+      if (!typing) Alert.alert('Arama başarısız', 'İnternet bağlantını kontrol edip tekrar dene.');
     } finally {
-      setSearching(false);
+      if (lookup.current === request) setSearching(false);
     }
+  }, []);
+
+  useEffect(() => () => lookup.current?.abort(), []);
+
+  const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const onType = (text: string) => {
+    setQuery(text);
+    clearTimeout(typingTimer.current);
+    if (text.trim().length < MIN_QUERY) {
+      closeResults();
+      return;
+    }
+    typingTimer.current = setTimeout(() => findPlaces(text.trim(), true), TYPING_PAUSE_MS);
+  };
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
+
+  const search = () => {
+    if (!query.trim()) return;
+    clearTimeout(typingTimer.current);
+    Keyboard.dismiss();
+    findPlaces(query.trim(), false);
+  };
+
+  const choosePlace = (place: Place) => {
+    const coord = { latitude: place.latitude, longitude: place.longitude };
+    Keyboard.dismiss();
+    closeResults();
+    setQuery(place.name);
+    // Elle yazılan ad korunur, önceki aramadan gelen ad değişir.
+    if (!name || name === foundName.current) setName(place.name);
+    foundName.current = place.name;
+    placePin(coord, 550);
+    mapRef.current?.animateToRegion({ ...coord, latitudeDelta: 0.01, longitudeDelta: 0.01 }, 500);
   };
 
   const cutTicket = (alarm: Alarm, done: () => void) => {
@@ -340,13 +408,14 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
     try {
       const perm = await requestLocationPermissions();
       if (perm === 'no-foreground') {
-        Alert.alert('Konum izni gerekli', 'Alarmın çalışması için konum iznini vermelisin.');
+        warnMissing('location');
         setSaving(false);
         return;
       }
       await requestNotificationPermission();
 
       const alarm: Alarm = {
+        ...editing,
         id: editing?.id ?? newId(),
         name: name.trim() || 'Hedef',
         latitude: point.latitude,
@@ -359,13 +428,9 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
       await syncTracking();
 
       cutTicket(alarm, () => {
-        if (perm !== 'no-background') return;
-        Alert.alert(
-          'Arka plan izni yok',
-          Platform.OS === 'android'
-            ? 'Alarm kaydedildi ama telefon kilitliyken çalışması için Ayarlar > Konum izni > "Her zaman izin ver" seçmelisin.'
-            : 'Alarm kaydedildi ama telefon kilitliyken çalışması için Ayarlar > Konum > "Her Zaman" seçmelisin.',
-        );
+        missingPermission()
+          .then((missing) => missing && warnMissing(missing))
+          .catch(() => {});
       });
     } catch (e) {
       Alert.alert('Kaydedilemedi', String(e));
@@ -449,6 +514,9 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                 latitudeDelta: point ? 0.01 : 0.2,
                 longitudeDelta: point ? 0.01 : 0.2,
               }}
+              onRegionChangeComplete={(region) => {
+                center.current = region;
+              }}
               onMapReady={() => requestAnimationFrame(start)}
               showsUserLocation
               showsMyLocationButton={false}
@@ -510,7 +578,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                 placeholderTextColor="#444B5E"
                 accessibilityLabel="Adres ara"
                 value={query}
-                onChangeText={setQuery}
+                onChangeText={onType}
                 onSubmitEditing={search}
                 returnKeyType="search"
               />
@@ -522,6 +590,37 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                 </Button>
               )}
             </View>
+            {places && (
+              <Animated.View style={[styles.results, !reduced && RESULTS_IN]}>
+                <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
+                  {places.map((place, i) => (
+                    <Pressable
+                      key={place.id}
+                      onPress={() => choosePlace(place)}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [
+                        styles.result,
+                        i > 0 && styles.resultLine,
+                        pressed && { backgroundColor: colors.ticketLight },
+                      ]}
+                    >
+                      <Title style={styles.resultName} numberOfLines={1}>
+                        {place.name}
+                      </Title>
+                      <Mono numberOfLines={1}>
+                        {[here && formatDistance(distanceMeters(here, place)), place.detail]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Mono>
+                    </Pressable>
+                  ))}
+                  {places.length === 0 && (
+                    <Mono style={styles.noResult}>Sonuç yok. Haritaya dokunarak da seçebilirsin.</Mono>
+                  )}
+                  <Mono style={styles.credit}>© OpenStreetMap</Mono>
+                </ScrollView>
+              </Animated.View>
+            )}
           </Animated.View>
 
           <Animated.View
@@ -668,6 +767,23 @@ const styles = StyleSheet.create({
     borderColor: colors.ink,
     backgroundColor: colors.white,
   },
+  results: {
+    position: 'absolute',
+    top: 68,
+    left: 12,
+    right: 12,
+    maxHeight: '75%',
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.white,
+    overflow: 'hidden',
+  },
+  result: { minHeight: 56, justifyContent: 'center', gap: 3, paddingHorizontal: 14, paddingVertical: 8 },
+  resultLine: { borderTopWidth: 1, borderTopColor: colors.ticketOff },
+  resultName: { fontSize: 16 },
+  noResult: { paddingHorizontal: 14, paddingTop: 14, paddingBottom: 6 },
+  credit: { fontSize: 11, paddingHorizontal: 14, paddingVertical: 6, textAlign: 'right' },
   searchInput: {
     flex: 1,
     height: 44,

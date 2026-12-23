@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { Platform } from 'react-native';
 import { distanceMeters } from './geo';
 import { loadAlarms, saveAlarms } from './storage';
 import { triggerAlarm } from './alarm';
@@ -25,6 +26,7 @@ TaskManager.defineTask<LocationTaskData>(LOCATION_TASK, async ({ data, error }) 
   const latest = data?.locations?.[data.locations.length - 1];
   if (!latest) return;
   await checkPosition(latest.coords);
+  await saveBattery(latest.coords).catch((e) => console.warn('Takip sıklığı değiştirilemedi', e));
 });
 
 export async function checkPosition(coords: { latitude: number; longitude: number }) {
@@ -58,11 +60,35 @@ export async function requestLocationPermissions(): Promise<PermissionResult> {
   return 'ok';
 }
 
-export async function startTracking(): Promise<void> {
-  if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false)) return;
+/** Hedefe uzakken GPS'i yormadan, yaklaşınca tam hassasiyetle takip. */
+const PACES = {
+  near: { accuracy: Location.Accuracy.High, distanceInterval: 15 },
+  far: { accuracy: Location.Accuracy.Balanced, distanceInterval: 300 },
+} as const;
+type Pace = keyof typeof PACES;
+/** En yakın çemberin kenarına bu kadar kala tam hassasiyete geçilir (metre). */
+const FAR_FROM = 6000;
+/** Sınırda gidip gelirken sürekli değişmesin. */
+const FAR_AGAIN = 7000;
+/** Uygulama arka planda yeniden başlatıldıysa bilinmez. */
+let pace: Pace | null = null;
+
+/** Konumun hata payı da hesaba katılır: şüphede kalınca hassas takip sürer. */
+async function saveBattery(coords: { latitude: number; longitude: number; accuracy: number | null }) {
+  // Android arka plandayken takibin ayarını değiştirtmiyor; orada hep hassas kalır.
+  if (Platform.OS !== 'ios') return;
+  const active = (await loadAlarms()).filter((a) => a.active);
+  if (active.length === 0) return;
+  const gap = Math.min(...active.map((a) => distanceMeters(coords, a) - a.radius)) - (coords.accuracy ?? 0);
+  const next: Pace = gap > (pace === 'far' ? FAR_FROM : FAR_AGAIN) ? 'far' : 'near';
+  if (next !== pace) await startTracking(next);
+}
+
+export async function startTracking(next: Pace = 'near'): Promise<void> {
+  const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);
+  if (started && (next === pace || Platform.OS !== 'ios')) return;
   await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-    accuracy: Location.Accuracy.High,
-    distanceInterval: 15,
+    ...PACES[next],
     timeInterval: 5000,
     activityType: Location.ActivityType.AutomotiveNavigation,
     pausesUpdatesAutomatically: false,
@@ -74,6 +100,7 @@ export async function startTracking(): Promise<void> {
       killServiceOnDestroy: false,
     },
   });
+  pace = next;
 }
 
 export async function stopTracking(): Promise<void> {

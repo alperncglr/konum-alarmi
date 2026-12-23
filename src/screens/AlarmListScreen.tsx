@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,9 +12,16 @@ import * as Location from 'expo-location';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { distanceMeters } from '../geo';
-import { activeFirst, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
+import { arrange, deleteAlarm, loadAlarms, saveAlarms } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
-import { triggerAlarm } from '../alarm';
+import { requestNotificationPermission, triggerAlarm } from '../alarm';
+import {
+  missingPermission,
+  openPermissionSettings,
+  PERMISSION_TEXT,
+  warnMissing,
+  type MissingPermission,
+} from '../permissions';
 import { IS_EXPO_GO, type Settings } from '../settings';
 import { colors, fonts } from '../theme';
 import { easeOut, springy, useSequence } from '../motion';
@@ -45,6 +52,7 @@ type Props = {
 /** Açılışta sırayla zıplayan biletler; ekranda görünmeyenler sonuncuyla birlikte gelir. */
 const MAX_POPS = 5;
 const UNDO_MS = 5000;
+const NOTICE_MS = 2500;
 const UNDO_IN = {
   animationName: {
     from: { opacity: 0, transform: [{ translateY: 24 }, { scale: 0.9 }] },
@@ -73,6 +81,8 @@ export default function AlarmListScreen(props: Props) {
   /** Sil ve Yıldızla düğmeleri açık duran bilet. */
   const [openId, setOpenId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ alarm: Alarm; index: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [missing, setMissing] = useState<MissingPermission | null>(null);
   const screen = useWindowDimensions();
   const [fits, setFits] = useState(true);
   const heights = useRef({ view: 0, content: 0 });
@@ -131,7 +141,27 @@ export default function AlarmListScreen(props: Props) {
     if (!away) return;
     setOpenId(null);
     setUndo(null);
+    setNotice(null);
   }, [away]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  const checkPermissions = useCallback(() => {
+    missingPermission()
+      .then(setMissing)
+      .catch(() => {});
+  }, []);
+  // Ayarlar'dan dönünce, demo modu değişince ve haritadan yeni bilet gelince yeniden bak.
+  useEffect(() => {
+    if (away) return;
+    checkPermissions();
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && checkPermissions());
+    return () => sub.remove();
+  }, [away, settings, checkPermissions]);
 
   const play = useCallback(
     (next: Record<string, TicketEffect>, ms: number) => {
@@ -177,11 +207,16 @@ export default function AlarmListScreen(props: Props) {
     if (active) {
       const perm = await requestLocationPermissions();
       if (perm === 'no-foreground') {
-        Alert.alert('Konum izni gerekli', 'Alarmın çalışması için konum iznini vermelisin.');
+        warnMissing('location');
+        checkPermissions();
         return;
       }
+      if (!settings?.demoMode) await requestNotificationPermission();
+      const lack = await missingPermission();
+      setMissing(lack);
+      if (lack) warnMissing(lack);
     }
-    const next = activeFirst(alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a)));
+    const next = arrange(alarms.map((a) => (a.id === alarm.id ? { ...a, active } : a)));
     show(next);
     play({ [alarm.id]: active ? 'on' : 'off' }, SORT_MS);
     await saveAlarms(next);
@@ -192,12 +227,12 @@ export default function AlarmListScreen(props: Props) {
     setOpenId(null);
     // Yıldız, bilet yerine oturunca basılır.
     after(280, async () => {
-      const next = (await loadAlarms()).map((a) =>
-        a.id === alarm.id ? { ...a, starred: !alarm.starred } : a,
+      const next = arrange(
+        (await loadAlarms()).map((a) => (a.id === alarm.id ? { ...a, starred: !alarm.starred } : a)),
       );
       await saveAlarms(next);
       show(next);
-      play({ [alarm.id]: 'star' }, 500);
+      play({ [alarm.id]: 'star' }, SORT_MS);
     });
   };
 
@@ -215,7 +250,7 @@ export default function AlarmListScreen(props: Props) {
     setUndo(null);
     const list = await loadAlarms();
     list.splice(undo.index, 0, undo.alarm);
-    const next = activeFirst(list);
+    const next = arrange(list);
     await saveAlarms(next);
     show(next);
     play({ [undo.alarm.id]: 'new' }, 1100);
@@ -286,6 +321,21 @@ export default function AlarmListScreen(props: Props) {
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
         >
+          {missing && anyActive && phase !== 'wait' && (
+            <Animated.View style={pop(1)}>
+              <View style={styles.warning} accessibilityLiveRegion="polite">
+                <Title style={styles.warningTitle}>{PERMISSION_TEXT[missing].title}</Title>
+                <Title style={styles.warningText}>{PERMISSION_TEXT[missing].text}</Title>
+                <Button
+                  onPress={openPermissionSettings}
+                  style={styles.warningPress}
+                  faceStyle={styles.warningButton}
+                >
+                  <Title style={styles.warningAction}>Ayarları aç</Title>
+                </Button>
+              </View>
+            </Animated.View>
+          )}
           <Animated.View style={rowsHeight}>
             {(phase === 'wait' ? [] : rows).map(({ alarm, i }) => (
               <Ticket
@@ -302,6 +352,7 @@ export default function AlarmListScreen(props: Props) {
                 onToggle={(v) => closing(() => toggle(alarm, v))}
                 onStar={() => star(alarm)}
                 onDelete={() => remove(alarm)}
+                onLocked={() => setNotice('Silmek için önce yıldızını kaldır')}
               />
             ))}
           </Animated.View>
@@ -358,7 +409,18 @@ export default function AlarmListScreen(props: Props) {
           },
         ]}
       >
-        {undo && (
+        {notice && (
+          <Animated.View
+            key={notice}
+            style={[styles.undo, !reduced && UNDO_IN]}
+            accessibilityLiveRegion="polite"
+          >
+            <Title style={styles.undoText} numberOfLines={1}>
+              {notice}
+            </Title>
+          </Animated.View>
+        )}
+        {undo && !notice && (
           <Animated.View style={[styles.undo, !reduced && UNDO_IN]} accessibilityLiveRegion="polite">
             <Title style={styles.undoText} numberOfLines={1}>
               {undo.alarm.name} silindi
@@ -406,6 +468,25 @@ const styles = StyleSheet.create({
   test: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   testText: { fontSize: 15, color: colors.white },
   list: { paddingHorizontal: TICKET_MARGIN, paddingTop: 6, paddingBottom: 16 },
+  warning: {
+    marginBottom: 12,
+    padding: 16,
+    paddingBottom: 14,
+    gap: 4,
+    borderRadius: 14,
+    backgroundColor: colors.pink,
+  },
+  warningTitle: { fontSize: 18 },
+  warningText: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 20 },
+  warningPress: { alignSelf: 'flex-start', marginTop: 8 },
+  warningButton: {
+    height: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: colors.ink,
+  },
+  warningAction: { fontSize: 15, color: colors.white },
   below: { gap: 14, paddingHorizontal: 4, paddingTop: 2 },
   /** Boş bilet yeri. */
   empty: {

@@ -106,6 +106,8 @@ type Props = {
   onStar: () => void;
   /** Bilet yırtılıp ekrandan çıktı. */
   onDelete: () => void;
+  /** Yıldızlı bilet silinmeye çalışıldı. */
+  onLocked: () => void;
   /** Parçalar komşu biletlerin üstünden uçsun diye. */
   onActiveChange: (active: boolean) => void;
   /** Kaydırma sürerken true: parmak kalkınca bilet ayrıca dokunulmuş sayılmasın. */
@@ -116,7 +118,7 @@ type Props = {
 };
 
 /**
- * Sağa kaydırınca Sil ve Yıldızla açılır ve bekler. Daha çok çekilince Sil biletin arkasından büyür,
+ * Sağa kaydırınca Sil ve Yıldızla açılır ve bekler. Yıldızlı bilet silinemez: Sil kilitli görünür, bilet yırtılmadan direnir. Daha çok çekilince Sil biletin arkasından büyür,
  * bilet yırtılır; geri çekilince yırtık kapanır. Bilet yalnızca parmak sınırın ötesinde kalkınca kopup gider.
  */
 export default function SwipeToTear(props: Props) {
@@ -129,6 +131,7 @@ export default function SwipeToTear(props: Props) {
     onOpenChange,
     onStar,
     onDelete,
+    onLocked,
     onActiveChange,
     swiping,
     children,
@@ -137,6 +140,8 @@ export default function SwipeToTear(props: Props) {
   const reduced = useReducedMotion();
   const x = useSharedValue(0);
   const from = useSharedValue(0);
+  /** Yıldızlı bilet silme sınırına kadar çekildi. */
+  const refused = useSharedValue(false);
   const dragging = useSharedValue(false);
   const thrown = useSharedValue(false);
   /** 0-1: biletin kopup ekrandan çıkışı. */
@@ -183,6 +188,7 @@ export default function SwipeToTear(props: Props) {
     onActivate: (e) => {
       if (thrown.value) return;
       dragging.value = true;
+      refused.value = false;
       // Tanınana kadar geçen yol kadar sıçramasın.
       from.value = x.value - e.translationX;
       scheduleOnRN(begin);
@@ -190,6 +196,11 @@ export default function SwipeToTear(props: Props) {
     onUpdate: (e) => {
       if (thrown.value || !dragging.value) return;
       const to = from.value + e.translationX;
+      if (starred && to > OPEN) {
+        refused.value = to >= THROW;
+        x.value = OPEN + Math.min(TEAR - OPEN, (to - OPEN) * 0.15);
+        return;
+      }
       x.value = to < 0 ? Math.max(-14, to * 0.15) : to;
     },
     onFinalize: (e) => {
@@ -201,6 +212,7 @@ export default function SwipeToTear(props: Props) {
         throwAway();
         return;
       }
+      if (refused.value && !e.canceled) scheduleOnRN(onLocked);
       const stay = x.value > (from.value > 60 ? 130 : 70);
       settle(stay ? OPEN : 0);
       scheduleOnRN(settled, stay);
@@ -227,6 +239,10 @@ export default function SwipeToTear(props: Props) {
 
   const remove = () => {
     if (thrown.value) return;
+    if (starred) {
+      onLocked();
+      return;
+    }
     if (reduced) {
       throwAway();
       return;
@@ -340,17 +356,21 @@ export default function SwipeToTear(props: Props) {
           </Animated.View>
           <Animated.View
             pointerEvents="none"
-            style={[styles.layer, { width: width * 2, backgroundColor: colors.alarm }, red]}
+            style={[
+              styles.layer,
+              { width: width * 2, backgroundColor: starred ? colors.switchOff : colors.alarm },
+              red,
+            ]}
           />
           <Animated.View style={[styles.button, deleteButton]}>
             <Pressable
               style={styles.press}
               onPress={remove}
               accessibilityRole="button"
-              accessibilityLabel={`${name} biletini sil`}
+              accessibilityLabel={starred ? `${name} yıldızlı, silinemez` : `${name} biletini sil`}
             >
               <Animated.View style={binSize}>
-                <Icon name="trash" size={30} color={colors.white} />
+                <Icon name={starred ? 'lock' : 'trash'} size={30} color={colors.white} />
               </Animated.View>
               <Animated.View style={deleteLabel}>
                 <Title style={[styles.label, { color: colors.white }]}>Sil</Title>

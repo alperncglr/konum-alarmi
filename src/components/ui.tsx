@@ -144,6 +144,7 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  lock: 'M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3',
   search: 'M16.5 16.5 21 21M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z',
 } as const;
 

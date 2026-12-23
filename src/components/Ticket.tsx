@@ -107,6 +107,8 @@ type Props = {
   onToggle: (active: boolean) => void;
   onStar: () => void;
   onDelete: () => void;
+  /** Yıldızlı bilet silinmeye çalışıldı. */
+  onLocked: () => void;
 };
 
 type FaceProps = Pick<Props, 'alarm' | 'distance' | 'effect' | 'onPress' | 'onToggle' | 'onDelete'> & {
@@ -205,6 +207,7 @@ export default function Ticket(props: Props) {
     onToggle,
     onStar,
     onDelete,
+    onLocked,
   } = props;
   const reduced = useReducedMotion();
   const { width } = useWindowDimensions();
@@ -215,8 +218,8 @@ export default function Ticket(props: Props) {
 
   return (
     <Animated.View
-      // Açılıp kapatılan bilet diğerlerinin üstünden geçer.
-      style={[styles.place, { zIndex: active ? 5 : effect === 'on' || effect === 'off' ? 4 : 0 }, place]}
+      // Açılıp kapatılan ya da yıldızlanan bilet diğerlerinin üstünden geçer.
+      style={[styles.place, { zIndex: active ? 5 : effect && effect !== 'new' ? 4 : 0 }, place]}
     >
       <Animated.View style={effect && !reduced ? BODY_EFFECTS[effect] : entrance}>
         <SwipeToTear
@@ -228,6 +231,7 @@ export default function Ticket(props: Props) {
           onOpenChange={onOpenChange}
           onStar={onStar}
           onDelete={onDelete}
+          onLocked={onLocked}
           onActiveChange={setActive}
           swiping={swiping}
           copy={
@@ -248,7 +252,7 @@ export default function Ticket(props: Props) {
             onPress={() => !swiping.current && onPress()}
             onLongPress={() => !swiping.current && onOpenChange(true)}
             onToggle={(on) => !swiping.current && onToggle(on)}
-            onDelete={onDelete}
+            onDelete={alarm.starred ? onLocked : onDelete}
           />
         </SwipeToTear>
       </Animated.View>

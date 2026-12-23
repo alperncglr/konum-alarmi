@@ -5,25 +5,26 @@ const ALARMS_KEY = 'konum-alarmi/alarms';
 const RINGING_KEY = 'konum-alarmi/ringing';
 
 /**
- * Geçerli biletler hep üstte. Grup içi sıra bozulmadığı için kapatılan bilet son geçerlinin hemen altına,
- * açılan bilet de geçerlilerin sonuna gelir.
+ * Geçerli biletler hep üstte, her grubun en başında yıldızlılar. Grup içi sıra bozulmadığı için kapatılan
+ * bilet kapalıların, açılan bilet geçerlilerin arasında en yakın yere gelir.
  */
-export function activeFirst(alarms: Alarm[]): Alarm[] {
-  return [...alarms.filter((a) => a.active), ...alarms.filter((a) => !a.active)];
+export function arrange(alarms: Alarm[]): Alarm[] {
+  const group = (a: Alarm) => (a.active ? 0 : 2) + (a.starred ? 0 : 1);
+  return [...alarms].sort((a, b) => group(a) - group(b));
 }
 
 export async function loadAlarms(): Promise<Alarm[]> {
   const raw = await AsyncStorage.getItem(ALARMS_KEY);
   if (!raw) return [];
   try {
-    return activeFirst(JSON.parse(raw) as Alarm[]);
+    return arrange(JSON.parse(raw) as Alarm[]);
   } catch {
     return [];
   }
 }
 
 export async function saveAlarms(alarms: Alarm[]): Promise<void> {
-  await AsyncStorage.setItem(ALARMS_KEY, JSON.stringify(activeFirst(alarms)));
+  await AsyncStorage.setItem(ALARMS_KEY, JSON.stringify(arrange(alarms)));
 }
 
 export async function upsertAlarm(alarm: Alarm): Promise<Alarm[]> {
