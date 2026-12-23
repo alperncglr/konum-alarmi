@@ -19,6 +19,7 @@ import Bridge from './Bridge';
 import Journey from './Journey';
 import SwipeToTear from './SwipeToTear';
 import type { Anchor } from './TicketMenu';
+import { TourSpot } from './Tour';
 import { Button, Icon, Mono, Perforation, Star, Title, Toggle } from './ui';
 
 const CLOSED_HEIGHT = 146;
@@ -116,6 +117,8 @@ type Props = {
   onPreview: () => void;
   onPreviewEnd: () => void;
   effect?: TicketEffect;
+  /** Tanıtım turu bu bileti gösterir. */
+  inTour: boolean;
   /** Son değişiklik sıralama mıydı, yoksa bilet mi eklendi / silindi. */
   sorting: boolean;
   /** Uygulama açılırken yerinde zıplayarak gelir. */
@@ -151,7 +154,7 @@ type FaceProps = Pick<
   | 'onToggle'
   | 'onDelete'
   | 'onMenu'
-> & { width: number; onLongPress: () => void };
+> & { width: number; inTour?: boolean; onLongPress: () => void };
 
 function MoreButton({ name, onMenu, light }: { name: string; onMenu: Props['onMenu']; light?: boolean }) {
   const box = useRef<ViewInstance>(null);
@@ -302,6 +305,7 @@ function TicketFace(props: FaceProps) {
         ]}
       >
         <Toggle value={active} onChange={props.onToggle} label={`${alarm.name} takibi`} />
+        {props.inTour && <TourSpot step="toggle" />}
       </Animated.View>
       {alarm.starred && (
         <Animated.View
@@ -335,6 +339,7 @@ export default function Ticket(props: Props) {
     onPreview,
     onPreviewEnd,
     effect,
+    inTour,
     sorting,
     entrance,
     open,
@@ -400,6 +405,7 @@ export default function Ticket(props: Props) {
             onPreview={() => !swiping.current && onPreview()}
             onPreviewEnd={onPreviewEnd}
             effect={effect}
+            inTour={inTour}
             onPress={() => !swiping.current && onPress()}
             onLongPress={() => !swiping.current && onOpenChange(true)}
             onToggle={(on) => !swiping.current && onToggle(on)}
@@ -407,6 +413,12 @@ export default function Ticket(props: Props) {
             onMenu={(anchor) => !swiping.current && onMenu(anchor)}
           />
         </SwipeToTear>
+        {inTour && (
+          <>
+            <TourSpot step="ticket" />
+            <TourSpot step="swipe" />
+          </>
+        )}
       </Animated.View>
     </Animated.View>
   );

@@ -42,6 +42,8 @@ import {
 } from '../motion';
 import { LiveCircle, useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
 import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
+import { TourSpot } from '../components/Tour';
+import { SAMPLE, type TourStep } from '../tour';
 import type { Alarm } from '../types';
 
 const ISTANBUL = { latitude: 41.0082, longitude: 28.9784 };
@@ -69,6 +71,8 @@ type Props = {
   /** Listenin yeri: bilet inerken liste aşağı kayar, dönerken geri çıkar. */
   slide: SharedValue<number>;
   editing: Alarm | null;
+  /** Tanıtım turunun adımı: ekran örnek bir yerle açılır. Tur bitince null olur ve ekran kapanır. */
+  tour?: TourStep | null;
   /** Bilet kesildi, liste geri gelebilir. Bu ekran bir süre daha görünür kalır. */
   onSaved: (alarm: Alarm) => void;
   onCancel: () => void;
@@ -154,20 +158,22 @@ function Scissors({ width }: { width: number }) {
   );
 }
 
-export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed }: Props) {
+export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onClosed }: Props) {
   const mapRef = useRef<MapView>(null);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { after, reduced } = useSequence();
   // enter → open → cut (makas) → split (ikiye ayrılır) → fly (parçalar uçar); geri tuşunda leave
   const [phase, setPhase] = useState<'enter' | 'open' | 'cut' | 'split' | 'fly' | 'leave'>('enter');
+  const inTour = tour !== undefined;
+  const shownFirst = editing ?? (inTour ? SAMPLE : null);
   const [point, setPoint] = useState<LatLng | null>(
-    editing ? { latitude: editing.latitude, longitude: editing.longitude } : null,
+    shownFirst && { latitude: shownFirst.latitude, longitude: shownFirst.longitude },
   );
   const [pinKey, setPinKey] = useState(0);
   const [pinMoving, setPinMoving] = useState(true);
-  const [radius, setRadius] = useState(editing?.radius ?? 200);
-  const [name, setName] = useState(editing?.name ?? '');
+  const [radius, setRadius] = useState(shownFirst?.radius ?? 200);
+  const [name, setName] = useState(shownFirst?.name ?? '');
   const [query, setQuery] = useState('');
   const foundName = useRef<string | null>(null);
   /** Sonuçların uzaklığı için kullanıcının yeri. */
@@ -216,7 +222,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
 
   // Düzenlemiyorsak haritayı kullanıcının konumuna getir.
   useEffect(() => {
-    if (editing) return;
+    if (editing || inTour) return;
     const opened = new Promise((resolve) => setTimeout(resolve, OPEN_MS));
     (async () => {
       const { granted } = await Location.requestForegroundPermissionsAsync();
@@ -237,7 +243,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
         500,
       );
     })().catch(() => {});
-  }, [editing]);
+  }, [editing, inTour]);
 
   /** `settle`: harita da hareket ediyorsa çember, hareket bitince büyür. */
   const placePin = (coord: LatLng, settle = 0) => {
@@ -445,6 +451,21 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
     after(480, onClosed);
   };
 
+  // Mesafe adımında örnek mesafe değişir, haritadaki daire de onunla büyüyüp küçülür.
+  const distances = useRef([1000, 200, 500]);
+  useEffect(() => {
+    if (tour === null) cancel();
+    if (tour !== 'distance' || !point) return;
+    const id = setTimeout(() => {
+      const [next, ...rest] = distances.current;
+      distances.current = [...rest, next];
+      choosePreset(point, next);
+    }, 1300);
+    return () => clearTimeout(id);
+    // `radius` değişince sıradaki mesafeye geçer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tour, radius]);
+
   const descend = useAnimatedStyle(() => ({ transform: [{ translateY: -height * paper.value }] }));
   const paperWidth = width - 32;
   const shown = phase !== 'enter' && phase !== 'leave' && phase !== 'fly';
@@ -507,8 +528,8 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
               style={styles.flex}
               initialRegion={{
                 ...(point ?? ISTANBUL),
-                latitudeDelta: point ? 0.01 : 0.2,
-                longitudeDelta: point ? 0.01 : 0.2,
+                latitudeDelta: inTour ? 0.016 : point ? 0.01 : 0.2,
+                longitudeDelta: inTour ? 0.016 : point ? 0.01 : 0.2,
               }}
               onRegionChangeComplete={(region) => {
                 center.current = region;
@@ -567,7 +588,9 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                 </Marker>
               )}
             </MapView>
+            <TourSpot step="map" />
             <View style={styles.searchBar}>
+              <TourSpot step="search" />
               <TextInput
                 style={styles.searchInput}
                 placeholder="Nereye? (ör. Kadıköy İskelesi)"
@@ -656,60 +679,66 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
                     maxFontSizeMultiplier={1.25}
                   />
                 </View>
-                <View style={styles.row}>
-                  <Mono style={styles.label}>Alarm çalma mesafesi</Mono>
-                  <Animated.View
-                    key={presetTaps}
-                    style={
-                      !reduced &&
-                      presetTaps > 0 && {
-                        transformOrigin: 'right center',
-                        animationName: pop,
-                        animationDuration: 350,
-                        animationTimingFunction: springy,
+                <View style={styles.distance}>
+                  <TourSpot step="distance" />
+                  <View style={styles.row}>
+                    <Mono style={styles.label}>Alarm çalma mesafesi</Mono>
+                    <Animated.View
+                      key={presetTaps}
+                      style={
+                        !reduced &&
+                        presetTaps > 0 && {
+                          transformOrigin: 'right center',
+                          animationName: pop,
+                          animationDuration: 350,
+                          animationTimingFunction: springy,
+                        }
                       }
-                    }
-                  >
-                    <Title style={styles.radiusValue}>{formatDistance(radius)}</Title>
-                  </Animated.View>
+                    >
+                      <Title style={styles.radiusValue}>{formatDistance(radius)}</Title>
+                    </Animated.View>
+                  </View>
+                  <Slider
+                    style={styles.slider}
+                    accessibilityLabel="Alarm çalma mesafesi"
+                    minimumValue={MIN_RADIUS}
+                    maximumValue={MAX_RADIUS}
+                    step={1}
+                    value={sliderValue}
+                    onSlidingStart={onSlideStart}
+                    onValueChange={onSlide}
+                    onSlidingComplete={onSlideEnd}
+                    minimumTrackTintColor={colors.ink}
+                    maximumTrackTintColor={colors.ticketTrack}
+                    thumbTintColor={colors.pin}
+                  />
+                  <View style={styles.presets}>
+                    {PRESETS.map((p) => {
+                      const selected = Math.round(radius) === p;
+                      return (
+                        <Button
+                          key={p}
+                          style={styles.flex}
+                          faceStyle={[styles.chip, selected && styles.chipActive]}
+                          accessibilityState={{ selected }}
+                          onPress={() => choosePreset(point, p)}
+                        >
+                          <Title style={[styles.chipText, selected && styles.chipTextActive]}>
+                            {formatDistance(p)}
+                          </Title>
+                        </Button>
+                      );
+                    })}
+                  </View>
                 </View>
-                <Slider
-                  style={styles.slider}
-                  accessibilityLabel="Alarm çalma mesafesi"
-                  minimumValue={MIN_RADIUS}
-                  maximumValue={MAX_RADIUS}
-                  step={1}
-                  value={sliderValue}
-                  onSlidingStart={onSlideStart}
-                  onValueChange={onSlide}
-                  onSlidingComplete={onSlideEnd}
-                  minimumTrackTintColor={colors.ink}
-                  maximumTrackTintColor={colors.ticketTrack}
-                  thumbTintColor={colors.pin}
-                />
-                <View style={styles.presets}>
-                  {PRESETS.map((p) => {
-                    const selected = Math.round(radius) === p;
-                    return (
-                      <Button
-                        key={p}
-                        style={styles.flex}
-                        faceStyle={[styles.chip, selected && styles.chipActive]}
-                        accessibilityState={{ selected }}
-                        onPress={() => choosePreset(point, p)}
-                      >
-                        <Title style={[styles.chipText, selected && styles.chipTextActive]}>
-                          {formatDistance(p)}
-                        </Title>
-                      </Button>
-                    );
-                  })}
+                <View>
+                  <Button disabled={saving && phase === 'open'} onPress={save} faceStyle={styles.save}>
+                    <Title style={styles.saveText}>
+                      {saving && phase === 'open' ? 'Kaydediliyor…' : 'Bileti kes'}
+                    </Title>
+                  </Button>
+                  <TourSpot step="save" />
                 </View>
-                <Button disabled={saving && phase === 'open'} onPress={save} faceStyle={styles.save}>
-                  <Title style={styles.saveText}>
-                    {saving && phase === 'open' ? 'Kaydediliyor…' : 'Bileti kes'}
-                  </Title>
-                </Button>
               </>
             )}
             {phase === 'cut' && !reduced && <Scissors width={paperWidth} />}
@@ -810,6 +839,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
     color: colors.ink,
   },
+  distance: { gap: 10 },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   radiusValue: { fontFamily: fonts.black, fontSize: 30, lineHeight: 36 },
   slider: { height: 40, marginHorizontal: Platform.OS === 'android' ? -12 : 0 },

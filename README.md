@@ -13,6 +13,7 @@ alarm çalar. Serviste ya da otobüste uyurken durağı kaçırmamak için.
 - Kaydedilmiş alarmlar listesi: aç/kapat, düzenle, ••• menüsünden ya da sağa kaydırarak yıldızla, sil (geri alınabilir), canlı uzaklık
 - Geçerli bilette kalan uzaklık ve hedefe yaklaştıkça yolda ilerleyen otobüs; "Yolculuğu dene" bunu yola
   çıkmadan gösterir, sonunda alarmı da çalar
+- Sağ üstteki "i" ile iki sayfayı da anlatan 9 adımlı tanıtım turu
 - "Alarmı dene" tuşu ile alarmı anında test etme
 
 Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.

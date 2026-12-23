@@ -59,6 +59,12 @@ export type Starts = Record<string, number>;
 /** Hedefi değişen bilet yola baştan çıkmış sayılır. */
 export const startKey = (a: Alarm) => `${a.id}@${a.latitude},${a.longitude}`;
 
+const TOUR_KEY = 'konum-alarmi/tour-seen';
+
+/** Tanıtım turu bir kez açıldı mı? Açılana kadar "i" düğmesi göz kırpar. */
+export const tourSeen = async () => (await AsyncStorage.getItem(TOUR_KEY)) === '1';
+export const markTourSeen = () => AsyncStorage.setItem(TOUR_KEY, '1');
+
 export async function loadStarts(): Promise<Starts> {
   try {
     return JSON.parse((await AsyncStorage.getItem(STARTS_KEY)) ?? '{}') as Starts;

@@ -14,6 +14,8 @@ import AlarmListScreen, { type ListEvent } from './src/screens/AlarmListScreen';
 import MapScreen from './src/screens/MapScreen';
 import RingingScreen from './src/screens/RingingScreen';
 import DemoWatcher from './src/DemoWatcher';
+import Tour from './src/components/Tour';
+import { onMap, tourSteps, type TourStep } from './src/tour';
 import { setupNotifications } from './src/alarm';
 import { getRinging, loadAlarms } from './src/storage';
 import { getSettings, saveSettings, type Settings } from './src/settings';
@@ -32,7 +34,9 @@ export default function App() {
     BricolageGrotesque_800ExtraBold,
     DMMono_400Regular,
   });
-  const [map, setMap] = useState<{ editing: Alarm | null } | null>(null);
+  const [map, setMap] = useState<{ editing: Alarm | null; forTour?: boolean } | null>(null);
+  const [tour, setTour] = useState<{ steps: TourStep[]; activeTicket: boolean } | null>(null);
+  const [tourStep, setTourStep] = useState<TourStep | null>(null);
   const [listAway, setListAway] = useState(false);
   const [event, setEvent] = useState<ListEvent | null>(null);
   const [ringing, setRingingState] = useState<RingingState | null>(null);
@@ -81,11 +85,19 @@ export default function App() {
   };
 
   const slide = useSharedValue(1);
-  const openMap = (editing: Alarm | null) => {
+  const openMap = (editing: Alarm | null, forTour = false) => {
     if (map) return;
-    setMap({ editing });
+    setMap({ editing, forTour });
     setListAway(true);
   };
+
+  const endTour = useCallback(() => {
+    setTour(null);
+    setTourStep(null);
+  }, []);
+  useEffect(() => {
+    if (ringing) endTour();
+  }, [ringing, endTour]);
 
   // Alarm çalıyorsa yazı tipini bekleme: durdurma tuşu her durumda hemen görünmeli.
   const ready = ringChecked && (fontsLoaded || fontError);
@@ -105,14 +117,19 @@ export default function App() {
             event={event}
             opening={opening}
             onNew={() => openMap(null)}
-            onEdit={openMap}
+            onEdit={(alarm) => openMap(alarm)}
             onTestRing={checkRinging}
+            tour={tourStep}
+            onTour={(first) => {
+              if (!map) setTour({ steps: tourSteps(!!first), activeTicket: !!first?.active });
+            }}
           />
         </View>
         {map && (
           <View style={styles.map} pointerEvents="box-none">
             <MapScreen
               editing={map.editing}
+              tour={map.forTour ? tourStep : undefined}
               slide={slide}
               onSaved={(alarm) => {
                 setListAway(false);
@@ -121,6 +138,19 @@ export default function App() {
               }}
               onCancel={() => setListAway(false)}
               onClosed={() => setMap(null)}
+            />
+          </View>
+        )}
+        {tour && (
+          <View style={styles.tour} pointerEvents="box-none">
+            <Tour
+              steps={tour.steps}
+              activeTicket={tour.activeTicket}
+              onStep={(step) => {
+                setTourStep(step);
+                if (onMap(step)) openMap(null, true);
+              }}
+              onEnd={endTour}
             />
           </View>
         )}
@@ -150,5 +180,6 @@ const styles = StyleSheet.create({
   // üstüne çıkıp "Alarmı durdur"u kapatır. Bu yüzden her ekranın sırası açıkça verilir.
   list: { ...StyleSheet.absoluteFill, zIndex: 0 },
   map: { ...StyleSheet.absoluteFill, zIndex: 1 },
-  ringing: { ...StyleSheet.absoluteFill, zIndex: 2 },
+  tour: { ...StyleSheet.absoluteFill, zIndex: 2 },
+  ringing: { ...StyleSheet.absoluteFill, zIndex: 3 },
 });

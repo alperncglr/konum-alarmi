@@ -17,9 +17,11 @@ import {
   deleteAlarm,
   loadAlarms,
   loadStarts,
+  markTourSeen,
   saveAlarms,
   saveStarts,
   startKey,
+  tourSeen,
   type Starts,
 } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
@@ -45,6 +47,8 @@ import Ticket, {
 } from '../components/Ticket';
 import TicketMenu, { type Anchor } from '../components/TicketMenu';
 import { openingEnd, popIn } from '../opening';
+import { TourSpot } from '../components/Tour';
+import type { TourStep } from '../tour';
 import type { Alarm } from '../types';
 
 /** Başka bir ekrandan dönüldüğünde listede oynatılacak hareket. */
@@ -63,12 +67,25 @@ type Props = {
   onNew: () => void;
   onEdit: (alarm: Alarm) => void;
   onTestRing: () => void;
+  /** Tanıtım turunun o anki adımı. */
+  tour: TourStep | null;
+  onTour: (first: Alarm | undefined) => void;
 };
 
 /** Açılışta sırayla zıplayan biletler; ekranda görünmeyenler sonuncuyla birlikte gelir. */
 const MAX_POPS = 5;
 const UNDO_MS = 5000;
 const NOTICE_MS = 2500;
+const BLINK = {
+  animationName: {
+    '0%': { opacity: 0.8, transform: [{ scale: 0.9 }] },
+    '70%': { opacity: 0, transform: [{ scale: 1.7 }] },
+    '100%': { opacity: 0, transform: [{ scale: 1.7 }] },
+  },
+  animationDuration: 1800,
+  animationIterationCount: 'infinite',
+  animationTimingFunction: easeOut,
+} as const;
 const UNDO_IN = {
   animationName: {
     from: { opacity: 0, transform: [{ translateY: 24 }, { scale: 0.9 }] },
@@ -79,6 +96,8 @@ const UNDO_IN = {
 } as const;
 /** Listenin üstündeki başlığın yüksekliği. */
 const HEADER = 56;
+/** Expo Go'nun sağ üstteki dişli düğmesiyle çakışmasın. */
+const HEADER_END = IS_EXPO_GO ? 68 : 9;
 
 const sameTickets = (a: Alarm[], b: Alarm[]) =>
   a.length === b.length && a.every((x, i) => x.id === b[i].id && x.active === b[i].active);
@@ -86,7 +105,8 @@ const sameOrder = (a: Alarm[], b: Alarm[]) => a.length === b.length && a.every((
 const byId = (a: Alarm, b: Alarm) => (a.id < b.id ? -1 : 1);
 
 export default function AlarmListScreen(props: Props) {
-  const { settings, onChangeSettings, away, slide, event, opening, onNew, onEdit, onTestRing } = props;
+  const { settings, onChangeSettings, away, slide, event, opening, onNew, onEdit, onTestRing, tour, onTour } =
+    props;
   const insets = useSafeAreaInsets();
   const { after, reduced } = useSequence();
   const scroll = useRef<ScrollViewInstance>(null);
@@ -339,6 +359,29 @@ export default function AlarmListScreen(props: Props) {
     onTestRing();
   };
 
+  const [seen, setSeen] = useState(true);
+  useEffect(() => {
+    tourSeen()
+      .then(setSeen)
+      .catch(() => {});
+  }, []);
+  const startTour = () => {
+    setSeen(true);
+    markTourSeen().catch(() => {});
+    setPreviewId(null);
+    setUndo(null);
+    setNotice(null);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    onTour(alarms[0]);
+  };
+  // Tur bu adımdayken ilk bilet kendisi kayıp Sil ve Yıldızla'yı gösterir.
+  const firstId = alarms[0]?.id;
+  useEffect(() => {
+    if (tour !== 'swipe' || !firstId) return;
+    setOpenId(firstId);
+    return () => setOpenId(null);
+  }, [tour, firstId]);
+
   const anyActive = alarms.some((a) => a.active);
   // Biletlerin altındaki bölüm de onlarla birlikte kayar.
   const tops = rowTops(alarms);
@@ -347,6 +390,8 @@ export default function AlarmListScreen(props: Props) {
   // Görünümler hep aynı düzende çizilir, sırayı `index` belirler: yer değiştirirken yeniden kurulmazlar.
   const rows = alarms.map((alarm, i) => ({ alarm, i })).sort((a, b) => byId(a.alarm, b.alarm));
   const menuAlarm = menu && alarms.find((a) => a.id === menu.id);
+  // Başlık, "Alarmı dene" ve "i" dar ekranda sığmazsa yalnızca zil kalır.
+  const compact = screen.width - 16 - HEADER_END < 326;
   const demo = settings?.demoMode ?? false;
   // Biletlerden biri açıkken başka bir yere dokunmak yalnızca onu kapatır.
   const closing = (action: () => void) => (openId ? setOpenId(null) : action());
@@ -373,10 +418,25 @@ export default function AlarmListScreen(props: Props) {
             Biletlerim
           </Title>
         </Animated.View>
-        <Animated.View style={pop(1)}>
-          <Button onPress={testRing} faceStyle={styles.test} hitSlop={6}>
-            <Icon name="bell" size={18} color={colors.white} />
-            <Title style={styles.testText}>Alarmı dene</Title>
+        <Animated.View style={[styles.tools, pop(1)]}>
+          <View>
+            <Button
+              onPress={() => closing(testRing)}
+              faceStyle={styles.test}
+              accessibilityLabel="Alarmı dene"
+            >
+              <Icon name="bell" size={compact ? 26 : 18} color={colors.white} />
+              {!compact && <Title style={styles.testText}>Alarmı dene</Title>}
+            </Button>
+            <TourSpot step="test" />
+          </View>
+          <Button
+            onPress={() => closing(startTour)}
+            faceStyle={styles.info}
+            accessibilityLabel="Uygulamayı tanıt"
+          >
+            {!seen && !reduced && <Animated.View style={[styles.blink, BLINK]} />}
+            <Icon name="info" size={30} color={colors.white} weight={2} />
           </Button>
         </Animated.View>
       </Animated.View>
@@ -419,6 +479,7 @@ export default function AlarmListScreen(props: Props) {
                 onPreview={() => closing(() => setPreviewId((id) => (id === alarm.id ? null : alarm.id)))}
                 onPreviewEnd={() => endPreview(alarm)}
                 effect={effects[alarm.id]}
+                inTour={i === 0}
                 sorting={sorting}
                 entrance={pop(2 + Math.min(i, MAX_POPS - 1))}
                 open={openId === alarm.id}
@@ -514,6 +575,7 @@ export default function AlarmListScreen(props: Props) {
             <Icon name="plus" />
             <Title style={styles.newText}>Yeni bilet kes</Title>
           </Button>
+          <TourSpot step="new" />
         </Animated.View>
       </Animated.View>
 
@@ -560,13 +622,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingLeft: 16,
-    // Expo Go'nun sağ üstteki dişli düğmesiyle çakışmasın.
-    paddingRight: IS_EXPO_GO ? 68 : 16,
+    paddingRight: HEADER_END,
     paddingTop: 6,
     paddingBottom: 4,
   },
   title: { fontFamily: fonts.black, fontSize: 32, lineHeight: 40, letterSpacing: -0.8, color: colors.white },
-  test: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  test: {
+    height: 44,
+    minWidth: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  info: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  blink: { position: 'absolute', width: 30, height: 30, borderRadius: 15, backgroundColor: colors.ticket },
   testText: { fontSize: 15, color: colors.white },
   list: { paddingHorizontal: TICKET_MARGIN, paddingTop: 6, paddingBottom: 16 },
   warning: {
