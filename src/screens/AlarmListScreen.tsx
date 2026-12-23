@@ -44,7 +44,7 @@ import Ticket, {
   type TicketEffect,
 } from '../components/Ticket';
 import TicketMenu, { type Anchor } from '../components/TicketMenu';
-import { openingEnd, popIn, SHORT_MS } from '../opening';
+import { openingEnd, popIn } from '../opening';
 import type { Alarm } from '../types';
 
 /** Başka bir ekrandan dönüldüğünde listede oynatılacak hareket. */
@@ -155,7 +155,7 @@ export default function AlarmListScreen(props: Props) {
 
   useEffect(() => {
     if (phase !== 'play' && phase !== 'back') return;
-    const id = setTimeout(() => setPhase('done'), phase === 'back' ? SHORT_MS : openingEnd(MAX_POPS + 5));
+    const id = setTimeout(() => setPhase('done'), openingEnd(MAX_POPS + 5, phase === 'back'));
     return () => clearTimeout(id);
   }, [phase]);
 

@@ -21,7 +21,7 @@ Alarm bir kez çaldıktan sonra kendini kapatır; listeden tekrar açabilirsin.
 
 Uygulama açılırken küçük bir bilet rotayı izler, sonuna pin düşer, oradan büyüyen daire ekranı kaplar
 ve listenin ögeleri tek tek zıplayarak gelir. Ekrana dokununca atlanır, alarm çalıyorsa hiç oynamaz.
-Uygulama kapanmadan arka plandan dönülürse yalnızca pin ve daireden oluşan kısa açılış oynar.
+Uygulama kapanmadan arka plandan dönülürse rota atlanır, daire ve ögeler aynı hareketle gelir.
 
 Her alarm bir bilet. Yeni bilet yazıcıdan çıkar gibi gelir, kaydederken makasla kesilir, alarm çalınca
 koçana dokunarak ya da onu aşağı çekerek durdurulur. Bilet sağa kaydırılınca Sil ve Yıldızla açılır, daha çok çekilince yırtılır. Animasyonlar `react-native-reanimated` ile yapılır ve telefonda "Hareketi

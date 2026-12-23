@@ -118,7 +118,7 @@ export function OpeningScene({ width, height }: { width: number; height: number 
 }
 
 /**
- * Arka plandan dönünce oynayan kısa açılış. `playing` değilken pin öylece durur: uygulama arkaya
+ * Arka plandan dönünce açılışın rotasız, son bölümü. `playing` değilken pin öylece durur: uygulama arkaya
  * geçerken çizilir, dönünce liste bir an görünüp kaybolmaz.
  */
 export function ReturnScene({ width, height, playing }: { width: number; height: number; playing: boolean }) {
@@ -144,15 +144,15 @@ export function ReturnScene({ width, height, playing }: { width: number; height:
           ]}
         />
       )}
-      <View
-        style={{
-          position: 'absolute',
-          left: s.target.x - (PIN_WIDTH * pin) / 2,
-          top: s.target.y - PIN_HEIGHT * pin * 0.965,
-        }}
+      <Animated.View
+        style={[
+          styles.pin,
+          { left: s.target.x - (PIN_WIDTH * pin) / 2, top: s.target.y - PIN_HEIGHT * pin * 0.965 },
+          playing && s.pin,
+        ]}
       >
         <Pin scale={pin} />
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }

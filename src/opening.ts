@@ -33,10 +33,11 @@ export function animation(steps: Step[]) {
   };
 }
 
-/** Arka plandan dönünce oynayan kısa açılış: yalnızca pin ve daire. */
-const SHORT_START = 0.12;
-const SHORT_COVER = 0.48;
-const SHORT_POP = 0.32;
+/**
+ * Arka plandan dönünce açılışın yalnızca sonu oynar: pin zıplayıp gider, daire büyür, ögeler gelir.
+ * Aynı hareketler, rota atlanacak kadar öne alınmıştır.
+ */
+const SKIPPED = ROUTE_END + 0.85;
 
 /** Listenin `i`. ögesinin, daire ekranı kapladıktan sonra yerinde zıplayarak gelişi. */
 export function popIn(i: number, short = false) {
@@ -45,8 +46,8 @@ export function popIn(i: number, short = false) {
       from: { opacity: 0, transform: [{ scale: 0.35 }] },
       to: { opacity: 1, transform: [{ scale: 1 }] },
     } as CSSAnimationKeyframes,
-    animationDuration: `${short ? SHORT_POP : POP}s` as const,
-    animationDelay: `${short ? SHORT_COVER + i * 0.015 : COVER_END + i * POP_GAP}s` as const,
+    animationDuration: `${POP}s` as const,
+    animationDelay: `${COVER_END - (short ? SKIPPED : 0) + i * POP_GAP}s` as const,
     animationTimingFunction: springy,
     animationFillMode: 'both' as const,
   };
@@ -55,9 +56,8 @@ export function popIn(i: number, short = false) {
 export type Entrance = ReturnType<typeof popIn>;
 
 /** `items` öge zıplayınca açılışın bittiği an (ms). */
-export const openingEnd = (items: number) => (COVER_END + items * POP_GAP + POP) * 1000;
-
-export const SHORT_MS = (SHORT_COVER + 10 * 0.015 + SHORT_POP) * 1000;
+export const openingEnd = (items: number, short = false) =>
+  (COVER_END - (short ? SKIPPED : 0) + items * POP_GAP + POP) * 1000;
 
 type Point = { x: number; y: number };
 
@@ -98,6 +98,17 @@ function travelled(t: number) {
   return bezier(0, 0, 1, 1, lo);
 }
 
+const pinAway = (height: number) => (-300 * height) / 844;
+const pinAt = (translateY: number, scaleX = 1, scaleY = 1) => ({
+  transform: [{ translateY }, { scaleX }, { scaleY }],
+});
+/** Pin çöküp yukarı fırlar, daire onun kalktığı yerden büyür. */
+const pinLeaves = (height: number, skipped = 0): Step[] => [
+  [ROUTE_END + 0.95 - skipped, pinAt(0), springy],
+  [ROUTE_END + 1.09 - skipped, pinAt(0, 1.2, 0.75), easeIn],
+  [ROUTE_END + 1.27 - skipped, pinAt(pinAway(height))],
+];
+
 /** Pinin değdiği noktadan büyüyüp ekranı kaplayan daire. */
 function coverScene(width: number, height: number, start: number, end: number) {
   const target = { x: width / 2, y: (236 * height) / 844 };
@@ -117,8 +128,10 @@ function coverScene(width: number, height: number, start: number, end: number) {
   return { target, radius, cover, scene };
 }
 
-export const returnScene = (width: number, height: number) =>
-  coverScene(width, height, SHORT_START, SHORT_COVER);
+export const returnScene = (width: number, height: number) => ({
+  ...coverScene(width, height, COVER_START - SKIPPED, COVER_END - SKIPPED),
+  pin: animation([[0, pinAt(0)], ...pinLeaves(height, SKIPPED)]),
+});
 
 export function openingScene(width: number, height: number) {
   const sx = width / 390;
@@ -184,22 +197,17 @@ export function openingScene(width: number, height: number) {
     return { ...along(s), delay: a.t + (b.t - a.t) * k };
   });
 
-  const away = -300 * sy;
-  const at = (translateY: number, scaleX = 1, scaleY = 1) => ({
-    transform: [{ translateY }, { scaleX }, { scaleY }],
-  });
+  const away = pinAway(height);
   const pin = animation([
-    [0, at(away)],
-    [ROUTE_END - 0.33, at(away), cubicBezier(0.5, 0, 0.9, 0.6)],
-    [ROUTE_END, at(0)],
-    [ROUTE_END + 0.08, at(0, 1.25, 0.72), easeOut],
-    [ROUTE_END + 0.25, at(-30 * sx, 0.95, 1.06), cubicBezier(0.42, 0, 1, 1)],
-    [ROUTE_END + 0.4, at(0)],
-    [ROUTE_END + 0.46, at(0, 1.1, 0.9)],
-    [ROUTE_END + 0.55, at(0)],
-    [ROUTE_END + 0.95, at(0), springy],
-    [ROUTE_END + 1.09, at(0, 1.2, 0.75), easeIn],
-    [ROUTE_END + 1.27, at(away)],
+    [0, pinAt(away)],
+    [ROUTE_END - 0.33, pinAt(away), cubicBezier(0.5, 0, 0.9, 0.6)],
+    [ROUTE_END, pinAt(0)],
+    [ROUTE_END + 0.08, pinAt(0, 1.25, 0.72), easeOut],
+    [ROUTE_END + 0.25, pinAt(-30 * sx, 0.95, 1.06), cubicBezier(0.42, 0, 1, 1)],
+    [ROUTE_END + 0.4, pinAt(0)],
+    [ROUTE_END + 0.46, pinAt(0, 1.1, 0.9)],
+    [ROUTE_END + 0.55, pinAt(0)],
+    ...pinLeaves(height),
   ]);
 
   const ring = (from: number) =>
