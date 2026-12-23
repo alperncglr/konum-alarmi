@@ -127,6 +127,13 @@ npx.cmd eas-cli@latest update --channel demo --environment preview --platform io
 - `runtimeVersion` politikası `sdkVersion`, çünkü Expo Go yalnızca `exposdk:58.0.0` sürümünü açar. Mağaza
   ya da development build almadan önce `appVersion` yapılmalı.
 
+### iPhone'a ücretsiz kurma (Sideloadly)
+
+GitHub'da Actions > "iPhone dosyası" > Run workflow imzasız `konum-alarmi.ipa` üretir ve Releases'a koyar.
+Sideloadly bu dosyayı ücretsiz bir Apple hesabıyla imzalayıp kurar; 7 günde bir yenilenmesi gerekir. Kurulan
+uygulama `demo` kanalını dinler, yani `eas update --channel demo` ile yüklenen kod kabloya gerek kalmadan
+gelir. Yeni native paket eklendiyse önce dosya yeniden derlenmeli.
+
 ## Dosya yapısı
 
 ```
@@ -134,7 +141,9 @@ index.ts                     arka plan görevini en başta tanımlar
 App.tsx                      ekranlar arası geçiş, çalan alarmı yakalama
 src/tracking.ts              arka plan konum görevi, mesafe kontrolü, izinler
 src/alarm.ts                 bildirim kanalı, tekrar eden bildirimler, döngülü ses
-src/storage.ts               AsyncStorage ile alarmların kaydı
+src/storage.ts               AsyncStorage ile alarmların kaydı ve sırası
+src/places.ts                adres ve yer araması (OpenStreetMap / Photon)
+src/permissions.ts           eksik izinlerin bulunması ve uyarı metinleri
 src/geo.ts                   haversine mesafe
 src/theme.ts                 renkler ve yazı tipleri
 src/motion.ts                animasyon eğrileri ve zamanlayıcılar

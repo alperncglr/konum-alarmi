@@ -1,0 +1,48 @@
+# Mac olmadan, ücretsiz Apple hesabıyla kurulacak imzasız iPhone dosyası üretir. Sideloadly imzalar.
+name: iPhone dosyası
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iphone
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 50
+    env:
+      EXPO_NO_TELEMETRY: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx expo prebuild --platform ios --no-install
+      - name: Pod kurulumu
+        run: pod install
+        working-directory: ios
+      - name: Derle
+        run: |
+          set -o pipefail
+          workspace=$(ls -d ios/*.xcworkspace)
+          xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build \
+            > xcodebuild.log 2>&1 || { grep -nE 'error:|fatal|FAILED' xcodebuild.log | head -40; tail -60 xcodebuild.log; exit 1; }
+      - name: Paketle
+        run: |
+          app=$(ls -d build/Build/Products/Release-iphoneos/*.app)
+          test -f "$app/main.jsbundle"
+          mkdir Payload && cp -R "$app" Payload/
+          zip -qry konum-alarmi.ipa Payload
+          ls -lh konum-alarmi.ipa
+      - name: Yayımla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "iphone-${{ github.run_number }}" konum-alarmi.ipa --target "$GITHUB_SHA" --title "iPhone ${{ github.run_number }}" --notes "Sideloadly ile kurulur."
