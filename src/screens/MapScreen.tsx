@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { distanceMeters, formatDistance } from '../geo';
 import { missingPermission, warnMissing } from '../permissions';
-import { geocode, searchPlaces, type Place } from '../places';
+import { searchEverywhere, searchPlaces, type Place } from '../places';
 import { newId, upsertAlarm } from '../storage';
 import { requestLocationPermissions, syncTracking } from '../tracking';
 import { requestNotificationPermission } from '../alarm';
@@ -338,11 +338,7 @@ export default function MapScreen({ editing, slide, onSaved, onCancel, onClosed 
     lookup.current = request;
     setSearching(true);
     try {
-      let found = await searchPlaces(text, center.current, request.signal).catch((e) => {
-        if (typing) throw e;
-        return [];
-      });
-      if (!typing && found.length === 0 && !request.signal.aborted) found = await geocode(text);
+      const found = await (typing ? searchPlaces : searchEverywhere)(text, center.current, request.signal);
       if (request.signal.aborted) return;
       setPlaces(found);
     } catch {
