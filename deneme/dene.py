@@ -61,9 +61,16 @@ tap('Yeni bilet kes');shot('izin-konum')
 tap('permission_allow_foreground_only_button','While using the app',wait=.5)
 shot('harita-hemen');time.sleep(10);shot('harita')
 A('input tap 540 900');time.sleep(.25);shot('pin-buyurken');time.sleep(2.5);shot('pin')
-w=nodes();pin=[540,900]
-th=threading.Thread(target=lambda:A(f'input swipe {pin[0]} {pin[1]-60} {pin[0]-200} {pin[1]+100} 4000'));th.start()
-time.sleep(2.2);shot('surukleme');th.join();time.sleep(1.5);shot('birakti')
+def pinyeri():
+    import io
+    from PIL import Image
+    im=Image.open(io.BytesIO(sp.run('adb exec-out screencap -p',shell=True,capture_output=True).stdout)).convert('RGB')
+    q=[(x,y) for y in range(300,1450,4) for x in range(60,1020,4) if sum(abs(a-b) for a,b in zip(im.getpixel((x,y)),(232,67,110)))<24]
+    if not q:return None
+    X=sorted(a for a,b in q);Y=sorted(b for a,b in q);return [X[len(X)//2],Y[len(Y)//2]]
+pin=pinyeri();print('PIN',pin,flush=True);pin=pin or [540,600]
+th=threading.Thread(target=lambda:A(f'input swipe {pin[0]} {pin[1]} {pin[0]-200} {pin[1]+300} 4000'));th.start()
+time.sleep(2.2);shot('surukleme');th.join();time.sleep(1.5);shot('birakti');print('PIN',pinyeri(),flush=True)
 A('input swipe 800 500 500 700 600');time.sleep(2);shot('harita-kaydi')
 tap('1 km',wait=.3);shot('daire-buyurken');time.sleep(2);shot('1km')
 tap('500 m');
@@ -73,6 +80,8 @@ tap('Allow all the time',wait=1.5);shot('izin-arka2');A('input keyevent 4');time
 tap('permission_allow_button','Allow',wait=.6);shot('makas');time.sleep(1);shot('makas2');time.sleep(3);shot('liste2')
 print([(t or d) for t,d,i,b in nodes() if t or d])
 time.sleep(5);shot('uzaklik')
+tap('Yeni bilet kes');time.sleep(6);A('input tap 540 900');time.sleep(3);shot('ikinci');tap('Bileti kes',wait=.1);shot('ikinci-makas');time.sleep(.3);shot('ikinci-makas2');time.sleep(4)
+tap('1 km',tries=1) if 0 else None
 print(sh('adb root'));time.sleep(3)
 x=sh(f"adb shell 'cat /data/data/{P}/databases/*Storage* /data/data/{P}/databases/*Storage*-wal' | strings | grep -a latitude | tail -1")
 print('KAYIT',x[:400]);m=re.findall(r'"(latitude|longitude)":([\d.]+)',x)
