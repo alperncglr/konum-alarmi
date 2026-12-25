@@ -34,12 +34,15 @@ def tap(*ws,wait=1.5,tries=4):
                 if w.lower() in (t+'|'+d+'|'+i).lower() and b[2]>b[0]:
                     A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}');print('DOKUN',w,b,flush=True);time.sleep(wait);return b
         time.sleep(1)
+    if any('responding' in t for t,d,i,b in N):
+        for t,d,i,b in N:
+            if t=='Wait':A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}')
     print('YOK',ws,[(t or d) for t,d,i,b in N if t or d][:40],flush=True)
 def geo(la,lo):
     sh(f'adb emu geo fix {lo} {la}')
 HOME=(40.9925,29.0232)
 print(sh('adb install -g app.apk' if 0 else 'adb install app.apk',200))
-A('settings put secure location_mode 3');geo(*HOME)
+A('settings put global hide_error_dialogs 1');time.sleep(25);A('settings put secure location_mode 3');geo(*HOME)
 t0=time.time();print('u2',len(nodes()),round(time.time()-t0,1),flush=True)
 stop=[0]
 pos=[*HOME]
