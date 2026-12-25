@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import MapView, { Marker, type LatLng } from 'react-native-maps';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -9,6 +8,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { colors } from '../theme';
+import type { LatLng, TicketMapHandle } from './ticketMapTypes';
 
 const METERS_PER_DEGREE = 111320;
 const PROBE_METERS = 500;
@@ -20,14 +20,14 @@ const HANDOVER_MS = 90;
 /**
  * iOS'ta harita, çemberin yarıçapı her değiştiğinde onu silip baştan çizer, bu yüzden parmağı
  * geriden ve titreyerek izler. Yarıçap değişirken yerine işaret içinde bir View gösteririz.
- * Android çemberi yerinde günceller ve işaretleri resme çevirir, orada buna gerek yok.
+ * Android çemberi yerinde günceller, orada buna gerek yok.
  */
 export const usesLiveCircle = Platform.OS !== 'android';
 
 /** idle: haritanın çemberi, live: canlı çember, handover: ikisi birden. */
 type Phase = 'idle' | 'live' | 'handover';
 
-export function useLiveCircle(mapRef: RefObject<MapView | null>) {
+export function useLiveCircle(mapRef: RefObject<TicketMapHandle | null>) {
   const meters = useSharedValue(0);
   const scale = useSharedValue(0);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -39,8 +39,8 @@ export function useLiveCircle(mapRef: RefObject<MapView | null>) {
       const map = mapRef.current;
       if (!map) throw new Error('Harita hazır değil');
       const [a, b] = await Promise.all([
-        map.pointForCoordinate(center),
-        map.pointForCoordinate({ ...center, latitude: center.latitude + PROBE_METERS / METERS_PER_DEGREE }),
+        map.pointFor(center),
+        map.pointFor({ ...center, latitude: center.latitude + PROBE_METERS / METERS_PER_DEGREE }),
       ]);
       scale.value = Math.hypot(a.x - b.x, a.y - b.y) / PROBE_METERS;
     },
@@ -88,19 +88,18 @@ export function useLiveCircle(mapRef: RefObject<MapView | null>) {
   return { meters, scale, phase, start, finish, springTo };
 }
 
-type Props = { center: LatLng; meters: SharedValue<number>; scale: SharedValue<number>; visible: boolean };
+type Props = { meters: SharedValue<number>; scale: SharedValue<number>; visible: boolean };
 
-export function LiveCircle({ center, meters, scale, visible }: Props) {
+/** Haritadaki bir işaretin içine konur. */
+export function LiveCircle({ meters, scale, visible }: Props) {
   const size = useAnimatedStyle(() => {
     const d = Math.max(meters.value, 0) * scale.value * 2 + STROKE;
     return { width: d, height: d, borderRadius: d / 2, left: 1 - d / 2, top: 1 - d / 2 };
   });
   return (
-    <Marker coordinate={center} anchor={{ x: 0.5, y: 0.5 }} zIndex={0} tappable={false}>
-      <View style={styles.anchor} pointerEvents="none" collapsable={false} testID="live-circle">
-        <Animated.View style={[styles.circle, { opacity: visible ? 1 : 0 }, size]} />
-      </View>
-    </Marker>
+    <View style={styles.anchor} pointerEvents="none" collapsable={false} testID="live-circle">
+      <Animated.View style={[styles.circle, { opacity: visible ? 1 : 0 }, size]} />
+    </View>
   );
 }
 

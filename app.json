@@ -37,12 +37,7 @@
         "POST_NOTIFICATIONS",
         "VIBRATE",
         "WAKE_LOCK"
-      ],
-      "config": {
-        "googleMaps": {
-          "apiKey": "GOOGLE_MAPS_ANDROID_API_KEY_BURAYA"
-        }
-      }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

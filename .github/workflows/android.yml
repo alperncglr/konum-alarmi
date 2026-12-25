@@ -1,0 +1,41 @@
+# Android telefona doğrudan kurulan APK üretir. Mağaza ya da Google anahtarı gerekmez.
+name: Android dosyası
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      EXPO_NO_TELEMETRY: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Derle
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+      - name: Paketle
+        run: |
+          mv android/app/build/outputs/apk/release/app-release.apk konum-alarmi.apk
+          ls -lh konum-alarmi.apk
+      - name: Yayımla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "android-${{ github.run_number }}" konum-alarmi.apk --target "$GITHUB_SHA" --title "Android ${{ github.run_number }}" --notes "Android telefona indirip dokunarak kurulur."

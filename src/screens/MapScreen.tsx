@@ -12,15 +12,9 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import MapView, { Circle, Marker, type LatLng } from 'react-native-maps';
 import Slider from '@react-native-community/slider';
 import * as Location from 'expo-location';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  type CSSAnimationKeyframes,
-  type SharedValue,
-} from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { distanceMeters, formatDistance } from '../geo';
@@ -40,8 +34,10 @@ import {
   useSequence,
   useSpringNumber,
 } from '../motion';
-import { LiveCircle, useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
-import { Button, Icon, Mono, Perforation, Pin, PIN_HEIGHT, PIN_WIDTH, Title } from '../components/ui';
+import { useLiveCircle, usesLiveCircle } from '../components/LiveCircle';
+import TicketMap from '../components/TicketMap';
+import type { LatLng, TicketMapHandle } from '../components/ticketMapTypes';
+import { Button, Icon, Mono, Perforation, Title } from '../components/ui';
 import { TourSpot } from '../components/Tour';
 import { SAMPLE, SAMPLE_NAME, type TourStep } from '../tour';
 import type { Alarm } from '../types';
@@ -80,22 +76,6 @@ type Props = {
   onClosed: () => void;
 };
 
-/** Pin yukarıdan düşüp zıplar. Android işareti resme çevirip kırptığı için orada yerinde büyür. */
-const pinDrop: CSSAnimationKeyframes =
-  Platform.OS === 'android'
-    ? {
-        '0%': { transform: [{ translateY: 0 }, { scaleX: 0.1 }, { scaleY: 0.1 }] },
-        '60%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
-        '75%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 0.8 }] },
-        '100%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
-      }
-    : {
-        '0%': { transform: [{ translateY: -190 }, { scaleX: 1 }, { scaleY: 1 }] },
-        '60%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
-        '72%': { transform: [{ translateY: 0 }, { scaleX: 1.2 }, { scaleY: 0.78 }] },
-        '86%': { transform: [{ translateY: -10 }, { scaleX: 0.95 }, { scaleY: 1.06 }] },
-        '100%': { transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }] },
-      };
 const pop = {
   '0%': { transform: [{ scale: 1.28 }] },
   '100%': { transform: [{ scale: 1 }] },
@@ -159,7 +139,7 @@ function Scissors({ width }: { width: number }) {
 }
 
 export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onClosed }: Props) {
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<TicketMapHandle>(null);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { after, reduced } = useSequence();
@@ -233,15 +213,7 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
       setHere(pos.coords);
       // İniş sürerken harita da kayarsa takılır.
       await opened;
-      mapRef.current?.animateToRegion(
-        {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          latitudeDelta: 0.03,
-          longitudeDelta: 0.03,
-        },
-        500,
-      );
+      mapRef.current?.moveTo(pos.coords, 0.03);
     })().catch(() => {});
   }, [editing, inTour]);
 
@@ -269,18 +241,18 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
       .catch(() => {});
   };
 
-  const onMapPress = (e: { nativeEvent: { coordinate: LatLng } }) => {
+  const onMapPress = (coord: LatLng) => {
     Keyboard.dismiss();
     clearTimeout(typingTimer.current);
     closeResults();
-    placePin(e.nativeEvent.coordinate);
-    suggestName(e.nativeEvent.coordinate);
+    placePin(coord);
+    suggestName(coord);
   };
 
   /** Çemberin tamamı görünecek kadar yakınlaş. */
   const fitCircle = useCallback((coord: LatLng, r: number) => {
     const delta = Math.max((r * 2 * 1.8) / 111320, 0.004);
-    mapRef.current?.animateToRegion({ ...coord, latitudeDelta: delta, longitudeDelta: delta }, 500);
+    mapRef.current?.moveTo(coord, delta);
   }, []);
 
   const onSlideStart = async () => {
@@ -386,7 +358,7 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
     if (!name || name === foundName.current) setName(place.name);
     foundName.current = place.name;
     placePin(coord, 550);
-    mapRef.current?.animateToRegion({ ...coord, latitudeDelta: 0.01, longitudeDelta: 0.01 }, 500);
+    mapRef.current?.moveTo(coord, 0.01);
   };
 
   const cutTicket = (alarm: Alarm, done: () => void) => {
@@ -535,71 +507,26 @@ export default function MapScreen({ editing, tour, slide, onSaved, onCancel, onC
               },
             ]}
           >
-            <MapView
+            <TicketMap
               ref={mapRef}
-              style={styles.flex}
-              initialRegion={{
-                ...(point ?? ISTANBUL),
-                latitudeDelta: inTour ? 0.016 : point ? 0.01 : 0.2,
-                longitudeDelta: inTour ? 0.016 : point ? 0.01 : 0.2,
+              initial={{ center: point ?? ISTANBUL, delta: inTour ? 0.016 : point ? 0.01 : 0.2 }}
+              onReady={() => requestAnimationFrame(start)}
+              onCenter={(coord) => {
+                center.current = coord;
               }}
-              onRegionChangeComplete={(region) => {
-                center.current = region;
-              }}
-              onMapReady={() => requestAnimationFrame(start)}
-              showsUserLocation
-              showsMyLocationButton={false}
               onPress={onMapPress}
-              onLongPress={onMapPress}
-            >
-              {point && usesLiveCircle && (
-                <LiveCircle
-                  center={point}
-                  meters={live.meters}
-                  scale={live.scale}
-                  visible={live.phase !== 'idle'}
-                />
-              )}
-              {point && live.phase !== 'live' && (
-                <Circle
-                  center={point}
-                  radius={circle.value}
-                  strokeColor={colors.ink}
-                  fillColor={colors.pinFill}
-                  strokeWidth={2.5}
-                />
-              )}
-              {point && (
-                <Marker
-                  key={pinKey}
-                  coordinate={point}
-                  zIndex={1}
-                  draggable
-                  anchor={{ x: 0.5, y: 1 }}
-                  centerOffset={{ x: 0, y: -PIN_HEIGHT / 2 }}
-                  tracksViewChanges={pinMoving}
-                  onDragEnd={(e) => {
-                    setPoint(e.nativeEvent.coordinate);
-                    suggestName(e.nativeEvent.coordinate);
-                  }}
-                >
-                  <Animated.View
-                    style={[
-                      styles.pin,
-                      !reduced && {
-                        animationName: pinDrop,
-                        animationDuration: 600,
-                        animationDelay: pinKey === 0 ? OPEN_MS : 0,
-                        animationFillMode: 'backwards',
-                        animationTimingFunction: easeOut,
-                      },
-                    ]}
-                  >
-                    <Pin />
-                  </Animated.View>
-                </Marker>
-              )}
-            </MapView>
+              point={point}
+              onPinMoved={(coord) => {
+                setPoint(coord);
+                suggestName(coord);
+              }}
+              pinKey={pinKey}
+              pinMoving={pinMoving}
+              pinDelay={pinKey === 0 ? OPEN_MS : 0}
+              radius={circle.value}
+              live={live}
+              reduced={reduced}
+            />
             <TourSpot step="map" />
             <View style={styles.searchBar}>
               <TourSpot step="search" />
@@ -792,7 +719,6 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
     backgroundColor: '#FFF6D9',
   },
-  pin: { width: PIN_WIDTH, height: PIN_HEIGHT, transformOrigin: 'center bottom' },
   searchBar: {
     position: 'absolute',
     top: 14,
