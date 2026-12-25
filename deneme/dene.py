@@ -1,0 +1,73 @@
+import subprocess as sp, re, time, os, threading
+os.makedirs('sonuc',exist_ok=True)
+P='com.alperen.konumalarmi'
+def sh(c,t=60):
+    try:return sp.run(c,shell=True,capture_output=True,text=True,timeout=t).stdout
+    except Exception as e:return f'HATA {e}'
+A=lambda c,t=60:sh('adb shell '+c,t)
+n=[0]
+def shot(l):
+    sh(f'adb exec-out screencap -p > sonuc/{n[0]:02d}-{l}.png');n[0]+=1
+def nodes():
+    for _ in range(3):
+        A('uiautomator dump /sdcard/u.xml');x=sh('adb exec-out cat /sdcard/u.xml')
+        if '<node' in x:break
+    r=[]
+    for m in re.finditer(r'<node [^>]*>',x):
+        g=lambda k:(re.search(k+r'="([^"]*)"',m[0]) or [0,''])[1]
+        b=list(map(int,re.findall(r'\d+',g('bounds'))))
+        r.append((g('text'),g('content-desc'),g('resource-id'),b))
+    return r
+def tap(*ws,wait=1.5,tries=4):
+    for _ in range(tries):
+        N=nodes()
+        for w in ws:
+            for t,d,i,b in reversed(N):
+                if w.lower() in (t+'|'+d+'|'+i).lower() and b[2]>b[0]:
+                    A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}');print('DOKUN',w,b,flush=True);time.sleep(wait);return b
+        time.sleep(1)
+    print('YOK',ws,[(t or d) for t,d,i,b in N if t or d][:40],flush=True)
+def geo(la,lo):
+    sh(f'adb emu geo fix {lo} {la}')
+HOME=(40.9925,29.0232)
+print(sh('adb install -g app.apk' if 0 else 'adb install app.apk',200))
+A('settings put secure location_mode 3');geo(*HOME)
+stop=[0]
+pos=[*HOME]
+def feed():
+    while not stop[0]:geo(*pos);time.sleep(2)
+threading.Thread(target=feed,daemon=True).start()
+sh('adb logcat -c')
+A(f'monkey -p {P} -c android.intent.category.LAUNCHER 1')
+time.sleep(3);shot('acilis');time.sleep(9);shot('liste')
+tap('Yeni bilet kes');shot('izin-konum')
+tap('permission_allow_foreground_only_button','While using the app',wait=.5)
+shot('harita-hemen');time.sleep(10);shot('harita')
+A('input tap 540 900');time.sleep(.25);shot('pin-buyurken');time.sleep(2.5);shot('pin')
+w=nodes();pin=[540,900]
+th=threading.Thread(target=lambda:A(f'input swipe {pin[0]} {pin[1]-60} {pin[0]-200} {pin[1]+100} 4000'));th.start()
+time.sleep(2.2);shot('surukleme');th.join();time.sleep(1.5);shot('birakti')
+A('input swipe 800 500 500 700 600');time.sleep(2);shot('harita-kaydi')
+tap('1 km',wait=.3);shot('daire-buyurken');time.sleep(2);shot('1km')
+tap('500 m');
+pos[:]=[41.06,29.0232];time.sleep(6)
+tap('Bileti kes',wait=2.5);shot('izin-arka')
+tap('Allow all the time',wait=1.5);shot('izin-arka2');A('input keyevent 4');time.sleep(2);shot('donus')
+tap('permission_allow_button','Allow',wait=.6);shot('makas');time.sleep(3);shot('liste2')
+print([(t or d) for t,d,i,b in nodes() if t or d])
+time.sleep(5);shot('uzaklik')
+A('input keyevent 3');time.sleep(2);A('cmd statusbar expand-notifications');time.sleep(2);shot('takip-bildirimi');A('cmd statusbar collapse')
+A('input keyevent 26');time.sleep(5)
+print('KILITLI',A('dumpsys power | grep mWakefulness='))
+for k in range(12):
+    pos[0]=41.06-(41.06-40.9925)*(k+1)/12;time.sleep(6)
+    on='konum-alarmi-v1' in A('dumpsys notification --noredact | grep -A3 "NotificationRecord"')
+    print('ADIM',k,round(pos[0],4),'alarm' if on else '-',flush=True)
+time.sleep(8)
+print('SES',A('dumpsys audio | grep -iE "player piid|state:started" | tail -12'))
+print('TITRESIM',A('dumpsys vibrator_manager | grep -iE "isVibrating|mCurrentVibration" | head'))
+shot('kilit');A('input keyevent 224');time.sleep(2);shot('kilit-acik');A('wm dismiss-keyguard');time.sleep(1)
+A(f'monkey -p {P} -c android.intent.category.LAUNCHER 1');time.sleep(3);shot('calan')
+stop[0]=1
+open('sonuc/log.txt','w').write(sh('adb logcat -d',120))
+print(sh('adb logcat -d -s ReactNativeJS:* AndroidRuntime:E')[-6000:])

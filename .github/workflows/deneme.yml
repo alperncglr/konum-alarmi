@@ -1,0 +1,48 @@
+name: Android denemesi
+on:
+  push:
+    branches: [android-deneme]
+concurrency:
+  group: android-deneme
+  cancel-in-progress: true
+jobs:
+  dene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_NO_TELEMETRY: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - name: APK önbelleği
+        id: apk
+        uses: actions/cache@v4
+        with:
+          path: app.apk
+          key: apk-${{ hashFiles('src/**', 'App.tsx', 'app.json', 'package-lock.json', 'react-native.config.js', 'assets/**') }}
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          npm ci
+          npx expo prebuild --platform android --no-install
+          cd android && ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+          mv app/build/outputs/apk/release/app-release.apk ../app.apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          script: python3 deneme/dene.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: sonuc, path: sonuc }
