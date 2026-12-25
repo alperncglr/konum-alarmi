@@ -26,6 +26,13 @@ def nodes():
         b=list(map(int,re.findall(r'\d+',g('bounds'))))
         r.append((g('text'),g('content-desc'),g('resource-id'),b))
     return r
+_nodes=nodes
+def nodes():
+    for _ in range(8):
+        N=_nodes();w=[b for t,d,i,b in N if t=='Wait']
+        if not w:return N
+        b=w[0];A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}');print('BEKLE',flush=True);time.sleep(3)
+    return N
 def tap(*ws,wait=1.5,tries=4):
     for _ in range(tries):
         N=nodes()
@@ -34,9 +41,6 @@ def tap(*ws,wait=1.5,tries=4):
                 if w.lower() in (t+'|'+d+'|'+i).lower() and b[2]>b[0]:
                     A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}');print('DOKUN',w,b,flush=True);time.sleep(wait);return b
         time.sleep(1)
-    if any('responding' in t for t,d,i,b in N):
-        for t,d,i,b in N:
-            if t=='Wait':A(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}')
     print('YOK',ws,[(t or d) for t,d,i,b in N if t or d][:40],flush=True)
 def geo(la,lo):
     sh(f'adb emu geo fix {lo} {la}')
@@ -50,6 +54,7 @@ def feed():
     while not stop[0]:geo(*pos);time.sleep(2)
 threading.Thread(target=feed,daemon=True).start()
 sh('adb logcat -c')
+nodes();time.sleep(8);nodes()
 A(f'monkey -p {P} -c android.intent.category.LAUNCHER 1')
 time.sleep(3);shot('acilis');time.sleep(9);shot('liste')
 tap('Yeni bilet kes');shot('izin-konum')
