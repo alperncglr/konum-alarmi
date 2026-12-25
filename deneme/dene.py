@@ -8,10 +8,18 @@ A=lambda c,t=60:sh('adb shell '+c,t)
 n=[0]
 def shot(l):
     sh(f'adb exec-out screencap -p > sonuc/{n[0]:02d}-{l}.png');n[0]+=1
+D=None
 def nodes():
+    global D
+    x=''
     for _ in range(3):
-        A('uiautomator dump /sdcard/u.xml');x=sh('adb exec-out cat /sdcard/u.xml')
-        if '<node' in x:break
+        try:
+            if D is None:
+                import uiautomator2 as u2
+                D=u2.connect()
+                D.jsonrpc.setConfigurator({'waitForIdleTimeout':0,'waitForSelectorTimeout':0})
+            x=D.dump_hierarchy();break
+        except Exception as e:print('DUMP',repr(e)[:200],flush=True);D=None;time.sleep(2)
     r=[]
     for m in re.finditer(r'<node [^>]*>',x):
         g=lambda k:(re.search(k+r'="([^"]*)"',m[0]) or [0,''])[1]
@@ -32,6 +40,7 @@ def geo(la,lo):
 HOME=(40.9925,29.0232)
 print(sh('adb install -g app.apk' if 0 else 'adb install app.apk',200))
 A('settings put secure location_mode 3');geo(*HOME)
+t0=time.time();print('u2',len(nodes()),round(time.time()-t0,1),flush=True)
 stop=[0]
 pos=[*HOME]
 def feed():
