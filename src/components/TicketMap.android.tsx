@@ -102,9 +102,12 @@ export default function TicketMap(props: TicketMapProps) {
     moved.value = { x: 0, y: 0 };
     spot.value = { x, y };
   }, [point, moved, spot]);
+  // Panel açılınca harita küçülür, pin de ekranda yer değiştirir; harita bunu kayma saymaz.
+  const [size, setSize] = useState(0);
   useEffect(() => {
-    locate().catch(() => {});
-  }, [locate]);
+    const id = setTimeout(() => locate().catch(() => {}), 60);
+    return () => clearTimeout(id);
+  }, [locate, size]);
   const putDown = async (x: number, y: number) => {
     const coord = await map.current?.unproject([x, y]).catch(() => null);
     if (coord) props.onPinMoved(toLatLng([coord[0], coord[1]]));
@@ -130,7 +133,7 @@ export default function TicketMap(props: TicketMapProps) {
   }));
 
   return (
-    <View style={styles.map}>
+    <View style={styles.map} onLayout={(e) => setSize(e.nativeEvent.layout.height)}>
       <Map
         ref={map}
         style={styles.map}
