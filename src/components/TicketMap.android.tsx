@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import {
   Camera,
@@ -6,7 +6,6 @@ import {
   Layer,
   Map,
   Marker,
-  UserLocation,
   type CameraRef,
   type MapRef,
 } from '@maplibre/maplibre-react-native';
@@ -45,19 +44,33 @@ const toBounds = ({ latitude, longitude }: LatLng, delta: number): [number, numb
 ];
 const toLatLng = ([longitude, latitude]: [number, number]): LatLng => ({ latitude, longitude });
 
-/** İzin bu ekran açıkken verilebilir: izin penceresi kapanınca yeniden bakar. */
-function useLocationGranted() {
-  const [granted, setGranted] = useState(false);
+/** Kullanıcının yeri. İzin bu ekran açıkken verilebilir: izin penceresi kapanınca yeniden bakar. */
+function useHere() {
+  const [here, setHere] = useState<LatLng | null>(null);
   useEffect(() => {
-    const check = () =>
-      Location.getForegroundPermissionsAsync()
-        .then((p) => setGranted(p.granted))
-        .catch(() => {});
-    check();
-    const sub = AppState.addEventListener('change', (state) => state === 'active' && check());
-    return () => sub.remove();
+    let closed = false;
+    let watching = false;
+    let stop: (() => void) | undefined;
+    const watch = async () => {
+      if (watching || !(await Location.getForegroundPermissionsAsync()).granted || watching || closed) return;
+      watching = true;
+      const sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, distanceInterval: 10 },
+        ({ coords }) => setHere(coords),
+      );
+      if (closed) sub.remove();
+      else stop = () => sub.remove();
+    };
+    const tryWatch = () => void watch().catch(() => (watching = false));
+    tryWatch();
+    const state = AppState.addEventListener('change', (next) => next === 'active' && tryWatch());
+    return () => {
+      closed = true;
+      stop?.();
+      state.remove();
+    };
   }, []);
-  return granted;
+  return here;
 }
 
 /** Bilet kesme ekranının haritası: MapLibre ve OpenFreeMap. */
@@ -65,7 +78,7 @@ export default function TicketMap(props: TicketMapProps) {
   const { ref, initial, point, reduced } = props;
   const map = useRef<MapRef>(null);
   const camera = useRef<CameraRef>(null);
-  const granted = useLocationGranted();
+  const here = useHere();
   useImperativeHandle(ref, () => ({
     moveTo: (center, delta) =>
       camera.current?.fitBounds(toBounds(center, delta), { duration: 500, easing: 'ease' }),
@@ -78,49 +91,41 @@ export default function TicketMap(props: TicketMapProps) {
 
   const circle = useMemo(() => point && circlePolygon(point, props.radius), [point, props.radius]);
 
-  // Harita işareti kendi sınırında kırpar: sürüklenirken haritanın üstünde ayrı bir pin gezer.
+  // Harita, üstündeki işarete dokunulunca da kayıyor. Bu yüzden pinin tam üstünde, haritanın dışında
+  // görünmez bir pin durur: parmağı o yakalar, sürüklenirken görünen de odur.
   const [dragging, setDragging] = useState(false);
-  const from = useRef<[number, number] | null>(null);
-  const origin = useSharedValue({ x: 0, y: 0 });
+  const spot = useSharedValue<{ x: number; y: number } | null>(null);
   const moved = useSharedValue({ x: 0, y: 0 });
-  const held = useRef(false);
-  const pickUp = async () => {
-    if (!point) return;
-    from.current = null;
-    held.current = true;
-    const at = await map.current?.project([point.longitude, point.latitude]);
-    // Pin ölçülürken bırakılmış olabilir.
-    if (!at || !held.current) return;
-    from.current = [at[0], at[1]];
-    origin.value = { x: at[0], y: at[1] };
-    setDragging(true);
-  };
+  const locate = useCallback(async () => {
+    if (!point || !map.current) return;
+    const [x, y] = await map.current.project([point.longitude, point.latitude]);
+    moved.value = { x: 0, y: 0 };
+    spot.value = { x, y };
+  }, [point, moved, spot]);
+  useEffect(() => {
+    locate().catch(() => {});
+  }, [locate]);
   const putDown = async (x: number, y: number) => {
-    const at = from.current;
-    from.current = null;
-    held.current = false;
-    if (at) {
-      const coord = await map.current?.unproject([at[0] + x, at[1] + y]).catch(() => null);
-      if (coord) props.onPinMoved(toLatLng([coord[0], coord[1]]));
-    }
+    const coord = await map.current?.unproject([x, y]).catch(() => null);
+    if (coord) props.onPinMoved(toLatLng([coord[0], coord[1]]));
     setTimeout(() => setDragging(false), HANDOVER_MS);
   };
   const drag = usePanGesture({
     onActivate: () => {
-      moved.value = { x: 0, y: 0 };
-      scheduleOnRN(pickUp);
+      scheduleOnRN(setDragging, true);
     },
     onUpdate: (e) => {
       moved.value = { x: e.translationX, y: e.translationY };
     },
-    onFinalize: () => {
-      scheduleOnRN(putDown, moved.value.x, moved.value.y);
+    onDeactivate: () => {
+      if (spot.value) scheduleOnRN(putDown, spot.value.x + moved.value.x, spot.value.y + moved.value.y);
     },
   });
-  const carried = useAnimatedStyle(() => ({
+  const handle = useAnimatedStyle(() => ({
+    // Harita kayarken pinin yeri bilinmez, tutamaç ekranın dışında bekler.
     transform: [
-      { translateX: origin.value.x + moved.value.x - PIN_WIDTH / 2 },
-      { translateY: origin.value.y + moved.value.y - PIN_HEIGHT },
+      { translateX: spot.value ? spot.value.x + moved.value.x - PIN_WIDTH / 2 : -1000 },
+      { translateY: spot.value ? spot.value.y + moved.value.y - PIN_HEIGHT : -1000 },
     ],
   }));
 
@@ -138,7 +143,13 @@ export default function TicketMap(props: TicketMapProps) {
         touchPitch={false}
         attributionPosition={{ bottom: 8, left: 8 }}
         onDidFinishLoadingStyle={props.onReady}
-        onRegionDidChange={(e) => props.onCenter(toLatLng(e.nativeEvent.center))}
+        onRegionWillChange={() => {
+          spot.value = null;
+        }}
+        onRegionDidChange={(e) => {
+          props.onCenter(toLatLng(e.nativeEvent.center));
+          locate().catch(() => {});
+        }}
         onPress={(e) => props.onPress(toLatLng(e.nativeEvent.lngLat))}
         onLongPress={(e) => props.onPress(toLatLng(e.nativeEvent.lngLat))}
       >
@@ -149,7 +160,20 @@ export default function TicketMap(props: TicketMapProps) {
             <Layer id="alarm-line" type="line" paint={{ 'line-color': colors.ink, 'line-width': 2.5 }} />
           </GeoJSONSource>
         )}
-        {granted && <UserLocation />}
+        {here && (
+          <GeoJSONSource id="here" data={{ type: 'Point', coordinates: [here.longitude, here.latitude] }}>
+            <Layer
+              id="here-dot"
+              type="circle"
+              paint={{
+                'circle-radius': 7,
+                'circle-color': '#1E88E5',
+                'circle-stroke-color': colors.white,
+                'circle-stroke-width': 3,
+              }}
+            />
+          </GeoJSONSource>
+        )}
         {point && (
           <Marker
             key={props.pinKey}
@@ -157,31 +181,34 @@ export default function TicketMap(props: TicketMapProps) {
             lngLat={[point.longitude, point.latitude]}
             anchor="bottom"
           >
-            <GestureDetector gesture={drag}>
-              <Animated.View
-                collapsable={false}
-                style={[
-                  styles.pin,
-                  { opacity: dragging ? 0 : 1 },
-                  !reduced && {
-                    animationName: pinGrow,
-                    animationDuration: 600,
-                    animationDelay: props.pinDelay,
-                    animationFillMode: 'backwards',
-                    animationTimingFunction: easeOut,
-                  },
-                ]}
-              >
-                <Pin />
-              </Animated.View>
-            </GestureDetector>
+            <Animated.View
+              collapsable={false}
+              style={[
+                styles.pin,
+                { opacity: dragging ? 0 : 1 },
+                !reduced && {
+                  animationName: pinGrow,
+                  animationDuration: 600,
+                  animationDelay: props.pinDelay,
+                  animationFillMode: 'backwards',
+                  animationTimingFunction: easeOut,
+                },
+              ]}
+            >
+              <Pin />
+            </Animated.View>
           </Marker>
         )}
       </Map>
-      {dragging && (
-        <Animated.View pointerEvents="none" style={[styles.carried, carried]}>
-          <Pin />
-        </Animated.View>
+      {point && (
+        <GestureDetector gesture={drag}>
+          <Animated.View collapsable={false} style={[styles.pin, styles.handle, handle]}>
+            {/* Saydam bir görünüm dokunulmaz sayılır: gizlenen, tutamacın içidir. */}
+            <View style={{ opacity: dragging ? 1 : 0 }}>
+              <Pin />
+            </View>
+          </Animated.View>
+        </GestureDetector>
       )}
     </View>
   );
@@ -190,5 +217,5 @@ export default function TicketMap(props: TicketMapProps) {
 const styles = StyleSheet.create({
   map: { flex: 1 },
   pin: { width: PIN_WIDTH, height: PIN_HEIGHT, transformOrigin: 'center bottom' },
-  carried: { position: 'absolute', left: 0, top: 0, width: PIN_WIDTH, height: PIN_HEIGHT },
+  handle: { position: 'absolute', left: 0, top: 0 },
 });
