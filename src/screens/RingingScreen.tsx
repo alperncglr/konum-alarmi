@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useKeepAwake } from 'expo-keep-awake';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -113,8 +113,16 @@ export default function RingingScreen({ ringing, onClosing, onClosed }: Props) {
     return () => cancelAnimationFrame(id);
   }, []);
 
+  // Alarm arka planda başladıysa müzik yalnızca kısılmıştı; öne gelince tamamen durdur.
+  const stopped = phase === 'torn' || phase === 'closing';
+  useEffect(() => {
+    if (stopped) return;
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && startAlarmSound());
+    return () => sub.remove();
+  }, [stopped]);
+
   const stop = () => {
-    if (phase === 'torn' || phase === 'closing') return;
+    if (stopped) return;
     dismissAlarm().catch(() => {}); // ses hemen sussun, animasyon arkadan gelsin
     setPhase('torn');
     after(800, () => {

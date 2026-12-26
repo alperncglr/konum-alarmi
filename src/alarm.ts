@@ -1,4 +1,4 @@
-import { Platform, Vibration } from 'react-native';
+import { AppState, Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { getRinging, setRinging } from './storage';
@@ -12,6 +12,7 @@ const NOTIFICATION_ID_PREFIX = 'konum-alarm-';
 const alarmSound = require('../assets/alarm.wav');
 
 let player: AudioPlayer | null = null;
+let keepPlaying: ReturnType<typeof setInterval> | null = null;
 
 /** Uygulama açılışında bir kez çağrılır. */
 export async function setupNotifications(): Promise<void> {
@@ -51,18 +52,29 @@ export async function requestNotificationPermission(): Promise<boolean> {
   return res.granted;
 }
 
-/** Sesi çalmaya başlar (uygulama ön planda veya Android'de servis ayaktayken). */
+/**
+ * Sesi çalmaya başlar; sessiz modda da çalar, kulaklık takılıysa kulaklıktan gelir.
+ *
+ * iOS, arka plandaki uygulamanın başkasının müziğini durdurmasına izin vermiyor: 'doNotMix' orada hata
+ * verir ve alarm hiç duyulmaz. Arka planda müziği kısıp üstüne çalıyoruz, uygulama öne gelince
+ * bu işlev yeniden çağrılır ve müzik tamamen durur.
+ */
 export async function startAlarmSound(): Promise<void> {
   try {
     await setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
-      interruptionMode: 'doNotMix',
+      interruptionMode:
+        Platform.OS === 'ios' && AppState.currentState !== 'active' ? 'duckOthers' : 'doNotMix',
     });
     if (!player) player = createAudioPlayer(alarmSound);
     player.loop = true;
     player.volume = 1.0;
     player.play();
+    // Kulaklık çıkınca ya da araya arama girince ses duruyor; alarm susturulana kadar yeniden başlat.
+    keepPlaying ??= setInterval(() => {
+      if (player && !player.playing) player.play();
+    }, 2000);
   } catch (e) {
     console.warn('Alarm sesi başlatılamadı', e);
   }
@@ -70,6 +82,8 @@ export async function startAlarmSound(): Promise<void> {
 }
 
 export function stopAlarmSound(): void {
+  if (keepPlaying) clearInterval(keepPlaying);
+  keepPlaying = null;
   try {
     player?.pause();
     player?.remove();
